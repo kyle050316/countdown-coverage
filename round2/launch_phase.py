@@ -11,8 +11,11 @@ expected={'pilot':'preparation_complete_needs_review','compare':'pilots_complete
 if status['stage']!=expected:raise RuntimeError('Previous phase needs review: '+status['stage'])
 if a.phase=='compare' and not (ROOT/'protocol_locked.json').exists():raise RuntimeError('Protocol not locked')
 def pid(name):
-    output=subprocess.run(['supervisorctl','pid',name],capture_output=True,text=True,check=True).stdout.strip()
-    return int(output)
+    result=subprocess.run(['supervisorctl','pid',name],capture_output=True,text=True)
+    output=result.stdout.strip()
+    # supervisorctl returns status 7 with PID 0 for an exited one-off process.
+    if output.isdigit():return int(output)
+    raise RuntimeError('Cannot establish supervisor process state: '+name)
 if pid('countdown_round2')>0:raise RuntimeError('Previous phase still running')
 if pid('countdown_round2_guard')<=0:raise RuntimeError('Budget guard is not running')
 config=Path('/etc/supervisor/conf.d/countdown_round2.conf')

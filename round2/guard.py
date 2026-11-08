@@ -22,16 +22,27 @@ def main():
         time.sleep(min(10, max(0.1, a.deadline - 120 - time.time())))
     (a.root / 'STOP_REQUESTED').write_text('Budget deadline: finish current update and save.\n')
     print('{"event":"graceful_stop_requested"}', flush=True)
-    while time.time() < a.deadline:
-        time.sleep(min(5, max(0.1, a.deadline - time.time())))
+    # Reserve a minute for supervisor cleanup and the network Stop request.
+    while time.time() < a.deadline - 60:
+        time.sleep(min(5, max(0.1, a.deadline - 60 - time.time())))
     # These names belong only to this experiment. Never stop portal services.
-    subprocess.run(['supervisorctl', 'stop', 'countdown_round2'], capture_output=True, timeout=40)
-    (a.root / 'deadline_reached.json').write_text(json.dumps({'time': time.time(), 'reason': 'eight_hour_budget'}))
+    try:
+        subprocess.run(['supervisorctl', 'stop', 'countdown_round2'], capture_output=True, timeout=15)
+    except Exception as e:
+        # Cleanup failures must never bypass the platform Stop below.
+        print(json.dumps({'event':'local_stop_cleanup_error','type':type(e).__name__}),flush=True)
+    try:
+        (a.root / 'deadline_reached.json').write_text(json.dumps({'time': time.time(), 'reason': 'eight_hour_budget'}))
+    except OSError:
+        pass
     # No autostart after the user next restarts their instance.
     for name in ['countdown_round2', 'countdown_round2_guard']:
         cfg = Path('/etc/supervisor/conf.d') / (name + '.conf')
-        if cfg.exists():
-            cfg.write_text(cfg.read_text().replace('autostart=true', 'autostart=false'))
+        try:
+            if cfg.exists():
+                cfg.write_text(cfg.read_text().replace('autostart=true', 'autostart=false'))
+        except OSError:
+            pass
     while True:
         try:
             result = subprocess.run(['vastai', 'stop', 'instance', a.instance, '--api-key', key], capture_output=True, timeout=45)
