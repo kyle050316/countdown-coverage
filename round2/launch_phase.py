@@ -22,7 +22,7 @@ config=Path('/etc/supervisor/conf.d/countdown_round2.conf')
 text=config.read_text()
 lines=text.splitlines()
 for i,line in enumerate(lines):
-    if line.startswith('command='):lines[i]=line.rsplit(' ',1)[0]+' '+a.phase
+    if line.startswith('command='):lines[i]=f'command=/usr/bin/flock -n /workspace/countdown-gpu.lock /workspace/countdown-coverage/.venv/bin/python -u {ROOT}/code/run_experiment.py {a.phase}'
     if line.startswith('stdout_logfile='):lines[i]=f'stdout_logfile={ROOT}/logs/controller_{a.phase}.log'
 config.write_text('\n'.join(lines)+'\n')
 for command in [['supervisorctl','reread'],['supervisorctl','update'],['supervisorctl','start','countdown_round2']]:

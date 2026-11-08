@@ -1,14 +1,17 @@
 """Fetch public official Qwen files; verify against pinned Hugging Face hashes."""
 from concurrent.futures import ThreadPoolExecutor
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import time
 import requests
 
-ROOT=Path('/workspace/countdown-round2-20261108')
+parser=argparse.ArgumentParser()
+parser.add_argument('--root',type=Path,default=Path('/workspace/countdown-round2-20261108'))
+ROOT=parser.parse_args().root
 manifest=json.loads((ROOT/'code/model_manifest.json').read_text())
-destination=ROOT/'model'/('Qwen2.5-1.5B-Instruct-'+manifest['revision'])
+destination=ROOT/'model'/(manifest['repo'].split('/')[-1]+'-'+manifest['revision'])
 destination.mkdir(parents=True,exist_ok=True)
 
 
@@ -24,8 +27,8 @@ def valid(path,item):
 def fetch(item):
     name=item['rfilename'];final=destination/name
     if valid(final,item):return
-    urls=[f'https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct/resolve/master/{name}',
-          f"https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct/resolve/{manifest['revision']}/{name}"]
+    urls=[f"https://modelscope.cn/models/{manifest['repo']}/resolve/master/{name}",
+          f"https://hf-mirror.com/{manifest['repo']}/resolve/{manifest['revision']}/{name}"]
     for index,url in enumerate(urls):
         temp=final.with_suffix(final.suffix+'.partial')
         try:
