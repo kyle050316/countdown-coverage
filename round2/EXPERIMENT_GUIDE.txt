@@ -1,5 +1,17 @@
 Round 2: Countdown multi-solution coverage, 2026-11-08
 
+Execution update, 16:00 UTC: the user explicitly selected proceeding with 1.5B.
+Full 128-question x 32-response validation selected shared_warm/epoch_2:
+q=.0463867, D8=.349498, invalid=.0368652, 36 questions with >=2 correct classes.
+This remains below the provisional q=.05 gate; this is an explicit exploratory
+exception, not evidence that the gate passed. No 3B training was performed:
+the public model download exceeded its setup window. Do not resume that branch.
+continue_1p5.py completes calibration and two 25-update engineering pilots,
+then locks a balanced five-method, two-seed matrix using a conservative runtime
+forecast. Choose the largest of 200/150/100/50 updates that fits the original
+deadline after reserving every final test, checkpoint overhead and backup time.
+The final protocol_locked.json supersedes the earlier provisional defaults.
+
 This is an eight-hour, single-RTX-5090 exploratory experiment. It is not a full
 replication of the distributed Qwen/ms-swift GRPO recipe. The cloud plan.json,
 model.json, code_hashes.json and later protocol_locked.json record the exact run.
