@@ -1,0 +1,53 @@
+{
+  "source": "https://raw.githubusercontent.com/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl",
+  "source_sha256": "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14",
+  "revisions": {
+    "gsm": "3101c7d5072418e28b9008a6636bde82a006892c",
+    "qwen_math": "a45202bd16f1ec06f433442dc1152d0074773465"
+  },
+  "selected_indices": [
+    511,
+    1300,
+    127,
+    591,
+    1167,
+    330,
+    1020,
+    272,
+    1225,
+    997,
+    209,
+    420,
+    94,
+    621,
+    611,
+    79,
+    1245,
+    684,
+    57,
+    630,
+    647,
+    1254,
+    480,
+    1157,
+    1173,
+    735,
+    955,
+    927,
+    275,
+    38,
+    1126,
+    581
+  ],
+  "selection_seed": 2026110819,
+  "source_questions": 1319,
+  "selected_questions": 32,
+  "reference_recipe": "Qwen2.5-Math evaluation: step-by-step + boxed final, greedy T=0, n=1, max tokens 2048. Applied to ordinary Qwen2.5-1.5B-Instruct; not exact reproduction of its reported 73.2%.",
+  "files_sha256": {
+    "math_eval.py": "f54107f39508f1737a91657c7170d8c53330c022656dd874299533266dcbbba0",
+    "eval.sh": "706683f6f27739472ed715d6669398b083c9a3c65da6cd755db5f930bd8cd51d",
+    "parser.py": "2bee38c8721c3c0ce120edd73de6ad5bf2e4aa7bf14b988f96aa1d590153e8fe",
+    "utils.py": "5c9d0c0103e556ee2f10ab9a626cb9cdc731a8594c3cf0410d1612a5f515b116",
+    "gsm8k_32.jsonl": "9358a80963fbc38e3e5b6bf001817cb4ac93a7e404968d5759083aceb8111df3"
+  }
+}

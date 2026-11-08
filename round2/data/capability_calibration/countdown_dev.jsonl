@@ -1,0 +1,16 @@
+{"nums": [1, 2, 3, 6], "target": 37, "id": "bcf2ba2dfefbba5a085a", "K": 1}
+{"nums": [2, 5, 5, 9], "target": 25, "id": "a99980a05467efdb199e", "K": 2}
+{"nums": [1, 4, 9, 10], "target": 6, "id": "a26f6361e01af593b171", "K": 26}
+{"nums": [2, 5, 5, 8], "target": 30, "id": "7983610840def68959ab", "K": 2}
+{"nums": [5, 10, 10, 10], "target": 6, "id": "425026e1126fe2e0f78f", "K": 8}
+{"nums": [2, 4, 6, 8], "target": 30, "id": "4b9dc3e25932f1130210", "K": 8}
+{"nums": [1, 1, 7, 7], "target": 47, "id": "3ab06c65377a5e24ced1", "K": 2}
+{"nums": [2, 4, 6, 6], "target": 50, "id": "1a0e581318c78d12fd20", "K": 1}
+{"nums": [1, 2, 6, 9], "target": 11, "id": "9bd0a1dd856d7dccae10", "K": 10}
+{"nums": [4, 4, 5, 5], "target": 6, "id": "f2a2734ecc8af755ba18", "K": 2}
+{"nums": [4, 7, 9, 9], "target": 44, "id": "411d0fd3797a3854510f", "K": 5}
+{"nums": [2, 6, 6, 8], "target": 4, "id": "575e07c84e328f355847", "K": 54}
+{"nums": [3, 3, 4, 10], "target": 19, "id": "e87476557560010e3a7c", "K": 5}
+{"nums": [5, 5, 8, 8], "target": 41, "id": "c328e037f5ca1c7edf5d", "K": 1}
+{"nums": [3, 3, 5, 10], "target": 28, "id": "118d34e8e0bc5b7b075d", "K": 6}
+{"nums": [5, 6, 9, 9], "target": 29, "id": "3981bc3f771b5f720857", "K": 2}
