@@ -44,15 +44,20 @@ def policy_loss(new, old, advantage, mask, total_responses, max_length=LMAX):
     return -(objective * mask).sum() / (total_responses * max_length)
 
 
-def setup(init=None):
+def setup(init=None, model_path=None):
     from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
     from peft import LoraConfig, PeftModel, get_peft_model
     if not torch.cuda.is_available():
         raise RuntimeError('Cloud training requires an NVIDIA CUDA GPU; core tests run on CPU.')
     if not torch.cuda.is_bf16_supported():
         raise RuntimeError('This recipe expects BF16 (RTX 3090/4090, A40, A100 etc.).')
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION, padding_side='left')
-    base = AutoModelForCausalLM.from_pretrained(MODEL, revision=REVISION,
+    source = str(Path(model_path).resolve()) if model_path else MODEL
+    if model_path and not Path(source).is_dir():
+        raise ValueError('model-path must be the local directory of the pinned Qwen snapshot')
+    source_kwargs = {} if model_path else {'revision': REVISION}
+    # A local directory also avoids tokenizer metadata API calls in offline mode.
+    tokenizer = AutoTokenizer.from_pretrained(source, padding_side='left', **source_kwargs)
+    base = AutoModelForCausalLM.from_pretrained(source, **source_kwargs,
         torch_dtype=torch.bfloat16, attn_implementation='sdpa').to('cuda')
     eos = base.generation_config.eos_token_id
     eos = eos if isinstance(eos, list) else [eos]
@@ -143,6 +148,7 @@ def main():
     ap.add_argument('--data', default='data')
     ap.add_argument('--out', required=True)
     ap.add_argument('--init', help='Shared warm-start adapter or adapter to evaluate')
+    ap.add_argument('--model-path', help='Local directory of the pinned Qwen snapshot for offline loading')
     ap.add_argument('--method', choices=['coverage', 'matched', 'binary', 'naive'], default='coverage')
     ap.add_argument('--steps', type=int, default=300)
     ap.add_argument('--seed', type=int, default=0)
@@ -157,7 +163,7 @@ def main():
     assert not Path(args.out).exists(), 'Use a new output path to prevent mixing experiments.'
     from transformers import set_seed
     set_seed(args.seed)
-    model, tokenizer, gen, eos = setup(args.init)
+    model, tokenizer, gen, eos = setup(args.init, args.model_path)
     rng = random.Random(args.seed)
     if args.mode == 'eval':
         rows = read_rows(Path(args.data) / f'{args.split}.jsonl')

@@ -64,3 +64,25 @@ python train.py train --method coverage --steps 300 --seed 0 --out runs/coverage
 6. GitHub 仓库权限与 Vast SSH 权限分别管理；取得仓库权限不会自动获得 GPU 登录权限。
 
 模型权重在首次执行时从 Hugging Face 下载；仓库不包含权重，也不包含原始 proposal PDF。
+
+## 离线模型加载与后台日志
+
+在无法直接访问 Hugging Face 的实例上，先下载固定 revision 的快照并验证文件，再给所有 train/eval/warm 命令添加：
+
+```bash
+--model-path /workspace/.hf_home/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775
+```
+
+只设置 HF_HUB_OFFLINE 仍可能触发 Transformers 4.57.3 的 tokenizer 元信息查询；显式本地目录避免该调用。
+本参数不改变模型、数据或训练算法。代码按原固定 revision 记录来源，传入前应核对本地文件确为该快照。
+
+在本项目的 Vast 部署目录 `/workspace/countdown-coverage` 中，`run_logged.sh` 已设置离线模型路径和日志：
+
+```bash
+bash run_logged.sh probe_01 eval --out eval/probe_01.jsonl --split val --limit 64 --samples 16
+# 长任务在 tmux 中启动；新实验使用新标签和输出目录。
+tmux new-session -d -s countdown-profile 'bash /workspace/countdown-coverage/run_logged.sh profile_01 train --steps 20 --val-every 0 --out runs/profile_01'
+```
+
+日志保存在 logs/<标签>.log，退出码保存在 logs/<标签>.exit。
+共享 GPU 文件锁只约束通过此入口启动的实验；不要绕过入口同时启动其他 GPU 任务。

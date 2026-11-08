@@ -2,7 +2,7 @@
   ".gitignore": "b58af759a426afed40a73deaccedf45a524d760e3a700f957fafa6ec39be9e86",
   "DATA_PROVENANCE.md": "d79d94aa4245b065e82fc4ed581edfc64a92c086e826b760350584fa3e69c8fe",
   "EXPERIMENT_GUIDE.txt": "f7276e5721735e2426fe4eaff1806d678cb3d8baa3fb9f1d9fbc24aa7e7fd0ca",
-  "README.md": "55906f77173e39bdb8549aa1e0a82dc25273b92ff48682c0ced1db3c95f4c690",
+  "README.md": "08dc4bc14d810c7c249ad1617194b16e36119d0f5ca32b465884121b6dacf285",
   "analyze.py": "3d598042a319b02370a01a90426a884839975288b4ce318628f0efb6649b5f59",
   "audit_data.py": "140b574a9eb6b7246ae84cbca03866e1b6c531f30804949090c76dfb7d1a2f7e",
   "core.py": "d01e72e3f1a09a2af04626392f364ce74f0c4c9d902d90adf4cc8097d9f607c8",
@@ -16,7 +16,8 @@
   "prepare.py": "cd68892e97efbf7ea0760a59f665d87989dc5a6d9edaca593a0fc3377d1a8cc7",
   "requirements.txt": "e098e9a026cd8d639223a4eae5bc34729699b5c30ab47e27fddf9b72be07d678",
   "test_core.py": "e2ffe06e3e70211d48c8b8fcad8368c4bd863fadd41cf41b4622a45924d24359",
-  "train.py": "ff6a83378cc8eaae7d98c671629b907c97b1f3034bd7e1d6b9d5bd7077977267",
+  "train.py": "2c12de14e3e49fb1506e45ad8889d359e60a94536f88cc241799e08b0748e89a",
   "trl_bridge.py": "4d15bf042329aabc0dc08e482fb77730b8bb8e30c338d1bed29f5e5e1448754b",
-  "validation.txt": "21498fd2adae8e36aae699f505db37622d3d59cbe3ec5ffe5bfcc009bbcc952e"
+  "validation.txt": "21498fd2adae8e36aae699f505db37622d3d59cbe3ec5ffe5bfcc009bbcc952e",
+  "run_logged.sh": "4a4da52497e930b45b0ec2c9e190409df930a377fb762f2d0274b653e2547553"
 }
