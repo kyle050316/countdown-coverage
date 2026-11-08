@@ -3,6 +3,7 @@ import argparse
 import datetime
 import json
 import os
+from pathlib import Path
 import subprocess
 import time
 
@@ -22,6 +23,10 @@ def main():
                           args.deadline, datetime.timezone.utc).isoformat()}), flush=True)
     while time.time() < args.deadline:
         time.sleep(min(30, max(0, args.deadline - time.time())))
+    # Keep retrying now, but do not shut down a future user-requested restart.
+    config = Path('/etc/supervisor/conf.d/countdown_budget_guard.conf')
+    if config.exists():
+        config.write_text(config.read_text().replace('autostart=true', 'autostart=false'))
     # This process is managed independently of training by supervisor.
     while True:
         try:
