@@ -185,13 +185,20 @@ def main():
         ax2.set(xlabel='Optimizer updates',ylabel='Fraction of groups',title='Groups with nonzero advantage (20-step moving mean)'); ax2.legend(); savefig(fig2,out,'learning_signal')
     else: plt.close(fig); plt.close(fig2)
     (out/'training_summary.json').write_text(json.dumps(histories,indent=2))
-    if 'binary_s0_test' in evaluations and 'coverage_s0_test' in evaluations:
-        b={r['id']:r for r in evaluations['binary_s0_test']}; c={r['id']:r for r in evaluations['coverage_s0_test']}
+    examples=[]
+    for seed in (0,1,2):
+        bn,cn=f'binary_s{seed}_test',f'coverage_s{seed}_test'
+        if bn not in evaluations or cn not in evaluations: continue
+        b={r['id']:r for r in evaluations[bn]}; c={r['id']:r for r in evaluations[cn]}
         ordered=sorted(b,key=lambda i:(c[i]['metrics']['D32']-b[i]['metrics']['D32'],i))
-        chosen=[('coverage_lower',ordered[0]),('coverage_higher',ordered[-1])]
+        chosen=[('minimum_D32_difference',ordered[0]),('maximum_D32_difference',ordered[-1])]
         same=next((i for i in sorted(b) if c[i]['metrics']['D32']==b[i]['metrics']['D32']),None)
         if same: chosen.append(('unchanged',same))
-        (out/'answer_examples.json').write_text(json.dumps([{'selection':label,'binary':b[i],'coverage':c[i]} for label,i in chosen],indent=2))
+        multi=next((i for i in sorted(b) if c[i]['metrics']['unique']>=2),None)
+        if multi: chosen.append(('first_id_with_multiple_coverage_correct_classes',multi))
+        examples.extend({'seed':seed,'selection':label,'binary':b[i],'coverage':c[i]} for label,i in chosen)
+    if examples:
+        (out/'answer_examples.json').write_text(json.dumps({'note':'Illustrative cases chosen by the stated deterministic rules; not representative samples or evidence for selecting checkpoints.','examples':examples},indent=2))
     print(json.dumps({'evaluations_verified':list(evaluations),'summary':table,'paired':paired,'training':histories},indent=2))
 
 
