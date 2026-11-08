@@ -114,11 +114,26 @@ def messages(row, mode):
 def config(mode, decoder): return {'prompt': mode, 'decoder': decoder}
 
 
+def cell_summary(rs, label, stage, cfg, expected_questions):
+    samples = [s for r in rs for s in r['samples']]
+    return dict(config=cfg, model=label, stage=stage, questions=len(rs),
+        expected_questions=expected_questions, samples=len(samples),
+        correct=sum(s['correct'] for s in samples),
+        q=sum(s['correct'] for s in samples)/len(samples),
+        strict_q=sum(s['strict_correct'] for s in samples)/len(samples),
+        reasons=dict(Counter(s['reason'] for s in samples)),
+        mean_tokens=sum(s['tokens'] for s in samples)/len(samples),
+        generation_seconds=sum(r['generation_seconds'] for r in rs),
+        complete=len(rs)==expected_questions)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--root', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--deadline', type=float, required=True)
+    p.add_argument('--resume-confirmation', action='store_true',
+                   help='Only finish frozen confirmation cells; preserve original partial outputs.')
     a = p.parse_args()
     import torch
     from transformers import AutoTokenizer, AutoModelForCausalLM, GenerationConfig, StoppingCriteria, StoppingCriteriaList
@@ -142,10 +157,25 @@ def main():
         gsm_note='Official Math-series prompt/greedy recipe adapted to ordinary Qwen2.5-1.5B-Instruct; not exact reproduction of reported 73.2%.',
         data_sha256={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in data.glob('*.jsonl')},
         script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
-    assert not (a.out / 'protocol.json').exists(), 'Never overwrite a previous diagnostic'
-    dump(a.out / 'protocol.json', protocol)
+    if a.resume_confirmation:
+        original = read(a.out / 'protocol.json')
+        selection = read(a.out / 'selection.json')
+        assert selection['complete'] and len(selection['selected']) == 2
+        for key in ['source', 'adapter', 'data_sha256', 'seed', 'decoders', 'repetition_penalty', 'reasoning_tokens']:
+            assert original[key] == protocol[key], key
+        assert not (a.out / 'confirmation_resume_protocol.json').exists(), 'Do not repeat a continuation'
+        preserved = a.out/'before_confirmation_resume'
+        preserved.mkdir(exist_ok=True)
+        (preserved/'summary.json').write_bytes((a.out/'summary.json').read_bytes())
+        dump(a.out / 'confirmation_resume_protocol.json', dict(time=time.time(), deadline=a.deadline,
+             original_protocol_sha256=hashlib.sha256((a.out/'protocol.json').read_bytes()).hexdigest(),
+             script_sha256=protocol['script_sha256'], selected=selection['selected'],
+             policy='Keep completed cells and completed question batches; preserve original partial files. Re-run only a final batch cut short by the wall-clock deadline. No new selection or training.'))
+    else:
+        assert not (a.out / 'protocol.json').exists(), 'Never overwrite a previous diagnostic'
+        dump(a.out / 'protocol.json', protocol)
     tokenizer = AutoTokenizer.from_pretrained(source['path'], local_files_only=True)
-    results = {}
+    results = read(a.out/'summary.json') if a.resume_confirmation else {}
 
     def status(stage, **other):
         dump(a.out / 'progress.json', dict(stage=stage, time=time.time(), remaining=a.deadline-time.time(), **other))
@@ -164,9 +194,26 @@ def main():
         eos = model.generation_config.eos_token_id
         eos = eos if isinstance(eos, list) else [eos]
         name = '_'.join([stage, label, mode, decoder])
+        if a.resume_confirmation and results.get(name, {}).get('complete'):
+            return results[name]
         rs = []
-        with (a.out / (name + '.jsonl')).open('x') as stream:
+        output = a.out / (name + '.jsonl')
+        if a.resume_confirmation and output.exists():
+            rs = rows(output)
+            preserved = a.out/'before_confirmation_resume'
+            preserved.mkdir(exist_ok=True)
+            output.rename(preserved/output.name)
+            # Deadline can stop the final question before its configured token limit.
+            if rs and any(not s['terminated'] and s['tokens'] < cap for s in rs[-1]['samples']):
+                rs.pop()
+            assert [r['id'] for r in rs] == [r['id'] for r in dataset[:len(rs)]]
+            assert all(r['config'] == cfg and r['model'] == label for r in rs)
+        with output.open('x') as stream:
+            for saved in rs:
+                stream.write(json.dumps(saved, ensure_ascii=False)+'\n')
             for index, row in enumerate(dataset):
+                if index < len(rs):
+                    continue
                 if stop(): break
                 torch.manual_seed(SEED + index); torch.cuda.manual_seed_all(SEED + index)
                 rendered = tokenizer.apply_chat_template(messages(row, mode), tokenize=False, add_generation_prompt=True)
@@ -192,27 +239,22 @@ def main():
                     prompt_tokens=encoded['input_ids'].shape[1], metrics=metrics([s['signature'] if s['correct'] else None for s in samples]) if mode != 'gsm' else {})
                 rs.append(row_result)
                 stream.write(json.dumps(row_result, ensure_ascii=False) + '\n'); stream.flush()
-                ns = len(rs) * count
-                summary = dict(config=cfg, model=label, stage=stage, questions=len(rs), expected_questions=len(dataset),
-                    samples=ns, correct=sum(s['correct'] for r in rs for s in r['samples']),
-                    q=sum(s['correct'] for r in rs for s in r['samples'])/ns,
-                    strict_q=sum(s['strict_correct'] for r in rs for s in r['samples'])/ns,
-                    reasons=dict(Counter(s['reason'] for r in rs for s in r['samples'])),
-                    mean_tokens=sum(s['tokens'] for r in rs for s in r['samples'])/ns,
-                    generation_seconds=sum(r['generation_seconds'] for r in rs),
-                    complete=len(rs)==len(dataset))
+                summary = cell_summary(rs, label, stage, cfg, len(dataset))
                 results[name] = summary
                 dump(a.out / 'summary.json', results)
                 status(name, question=index+1, total=len(dataset))
                 print(name, index+1, summary['q'], round(seconds,2), flush=True)
                 del generated, encoded
+        if rs:
+            results[name] = cell_summary(rs, label, stage, cfg, len(dataset))
+            dump(a.out/'summary.json', results)
         return results.get(name)
 
     def rank(s):
         return (s['q'], -s['reasons'].get('truncated', 0)/s['samples'], -s['mean_tokens'])
 
-    selected = {}
-    for label in ['raw', 'warm']:
+    selected = read(a.out/'selection.json')['selected'] if a.resume_confirmation else {}
+    for label in ([] if a.resume_confirmation else ['raw', 'warm']):
         if stop(): break
         model = load_model(label)
         if label == 'raw': evaluate(model, label, 'gsm', config('gsm', 'greedy'), gsm)
@@ -230,8 +272,9 @@ def main():
             if len(screen) == len(PROMPTS)+2:
                 selected[label] = max(screen, key=rank)['config']
         del model; gc.collect(); torch.cuda.empty_cache()
-    dump(a.out / 'selection.json', dict(selected=selected, time=time.time(), based_only_on='countdown_dev',
-          confirmation_accessed=False, complete=len(selected)==2))
+    if not a.resume_confirmation:
+        dump(a.out / 'selection.json', dict(selected=selected, time=time.time(), based_only_on='countdown_dev',
+              confirmation_accessed=False, complete=len(selected)==2))
     # Freeze selected settings before opening the confirmation questions in inference.
     if len(selected)==2 and not stop():
         configurations = [config('legacy', 'explore')]
@@ -239,6 +282,9 @@ def main():
             if cfg not in configurations: configurations.append(cfg)
         for label in ['raw', 'warm']:
             if stop(): break
+            if all(results.get('_'.join(['confirm', label, c['prompt'], c['decoder']]), {}).get('complete')
+                   for c in configurations):
+                continue
             model = load_model(label)
             for cfg in configurations:
                 if stop(): break
@@ -248,7 +294,13 @@ def main():
         completed = [s for s in results.values() if s['stage']=='confirm' and s['complete']]
         complete = len(completed)==expected
     else: complete = False
-    dump(a.out / 'completed.json', dict(complete=complete, time=time.time(), budget_exhausted=stop(), selected=selected))
+    if a.resume_confirmation:
+        preserved = a.out/'before_confirmation_resume'
+        preserved.mkdir(exist_ok=True)
+        if (a.out/'completed.json').exists():
+            (a.out/'completed.json').rename(preserved/'completed.json')
+    dump(a.out / 'completed.json', dict(complete=complete, time=time.time(), budget_exhausted=stop(), selected=selected,
+         confirmation_resumed=a.resume_confirmation))
 
 
 if __name__ == '__main__': main()
