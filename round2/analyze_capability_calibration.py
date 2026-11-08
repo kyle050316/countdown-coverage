@@ -89,6 +89,11 @@ def analyze(directory):
             cells[name]['wilson_95_interval'] = wilson(correct, n)
             cells[name]['extraction'] = dict(Counter(s['extraction'] for s in samples))
             continue
+        if records[0]['config']['prompt'] == 'legacy':
+            strict = [verify(s['text'], r['question']['nums'], r['question']['target'])
+                      for r in records for s in r['samples']]
+            cells[name]['unchanged_main_verifier_q'] = sum(x[0] for x in strict)/len(strict)
+            cells[name]['unchanged_main_verifier_reasons'] = dict(Counter(x[2] for x in strict))
         audited = []
         for row in records:
             for sample in row['samples']:
