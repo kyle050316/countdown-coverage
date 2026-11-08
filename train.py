@@ -5,6 +5,8 @@ Each update samples m complete groups, then accumulates microbatch gradients,
 then takes exactly ONE optimizer step. Never resample zero-reward groups.
 """
 import argparse
+import gzip
+import hashlib
 import json
 import random
 import time
@@ -24,6 +26,30 @@ MICRO = 2  # Gradient microbatch in responses; does not change B or m.
 
 def read_rows(path):
     return [json.loads(line) for line in Path(path).read_text().splitlines() if line]
+
+
+def sample_record(row, group, step, group_index, method, seed):
+    """Serialize an existing rollout without sampling or altering RNG state."""
+    counts = Counter(s for s in group['signatures'] if s is not None)
+    return {**row, 'step': step, 'group_index': group_index, 'method': method,
+            'seed': seed, 'samples': [
+                {'sample_index': j, 'text': t, 'reason': r, 'signature': s,
+                 'correct': s is not None, 'length': length,
+                 'truncated': r == 'truncated', 'advantage': a,
+                 'collision': (counts[s] - 1) / (len(group['texts']) - 1) if s is not None else 0.}
+                for j, (t, r, s, length, a) in enumerate(zip(
+                    group['texts'], group['reasons'], group['signatures'],
+                    group['lengths'], group['A'].tolist()))]}
+
+
+def provenance(args):
+    paths = [Path(__file__), Path(__file__).with_name('core.py'),
+             Path(args.data) / 'manifest.json', Path('environment-lock.txt')]
+    if args.init:
+        paths.append(Path(args.init) / 'adapter_model.safetensors')
+    return {'config': vars(args), 'base': MODEL, 'revision': REVISION,
+            'sha256': {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in paths if p.is_file()}}
 
 
 def token_logps(model, ids, attention, prompt_len):
@@ -154,13 +180,40 @@ def main():
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--micro', type=int, default=MICRO)
     ap.add_argument('--val-every', type=int, default=100)
+    ap.add_argument('--val-samples', type=int, default=16)
+    ap.add_argument('--log-samples', action='store_true')
+    ap.add_argument('--warm-file', help='Verified training-only SFT JSONL')
     ap.add_argument('--split', choices=['val', 'test'], default='val')
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--samples', type=int, default=64)
     ap.add_argument('--sample-batch', type=int, default=B)
+    ap.add_argument('--wandb', action='store_true', help='Enable W&B experiment tracking')
     args = ap.parse_args()
     assert args.micro >= 1 and args.steps >= 1 and args.samples >= 1
     assert not Path(args.out).exists(), 'Use a new output path to prevent mixing experiments.'
+    if not args.wandb:
+        return execute(args)
+    import os
+    import wandb
+    os.environ.setdefault('WANDB_DISABLE_GIT', 'true')
+    config = {k: v for k, v in vars(args).items() if k not in ('out', 'init', 'data', 'model_path')}
+    config.update(base=MODEL, revision=REVISION, lr=LR)
+    with wandb.init(project=os.getenv('WANDB_PROJECT') or 'countdown-coverage',
+                    name=os.getenv('WANDB_NAME') or Path(args.out).name,
+                    job_type=args.mode, config=config, save_code=False) as run:
+        run.define_metric('iteration')
+        for group in ('train', 'val', 'warm', 'eval'):
+            run.define_metric(f'{group}/*', step_metric='iteration')
+        execute(args, run)
+
+
+def log_metrics(run, group, values, iteration, commit=True):
+    if run is not None:
+        run.log({'iteration': iteration, **{f'{group}/{k}': v for k, v in values.items()
+                                           if isinstance(v, (int, float)) and k != 'step'}}, commit=commit)
+
+
+def execute(args, run=None):
     from transformers import set_seed
     set_seed(args.seed)
     model, tokenizer, gen, eos = setup(args.init, args.model_path)
@@ -169,15 +222,21 @@ def main():
         rows = read_rows(Path(args.data) / f'{args.split}.jsonl')
         if args.limit: rows = rows[:args.limit]
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        evaluate(model, tokenizer, gen, eos, rows, args.samples, args.sample_batch, args.out)
+        means = evaluate(model, tokenizer, gen, eos, rows, args.samples, args.sample_batch, args.out)
+        Path(str(args.out) + '.config.json').write_text(json.dumps(provenance(args), indent=2))
+        log_metrics(run, 'eval', means, 0)
         return
     out = Path(args.out)
     out.mkdir(parents=True)
+    (out / 'provenance.json').write_text(json.dumps(provenance(args), indent=2))
     (out / 'config.json').write_text(json.dumps({**vars(args), 'base': MODEL, 'revision': REVISION,
         'B': B, 'm': M, 'Lmax': LMAX, 'lr': LR, 'generation': gen.to_dict()}, indent=2))
     optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=LR, weight_decay=0.)
     if args.mode == 'warm':
-        rows = read_rows(Path(args.data) / 'warm.jsonl')
+        rows = read_rows(args.warm_file or Path(args.data) / 'warm.jsonl')
+        train_keys = {(tuple(sorted(r['nums'])), r['target']) for r in read_rows(Path(args.data) / 'train.jsonl')}
+        assert all((tuple(sorted(r['nums'])), r['target']) in train_keys and
+                   verify(r['answer'], r['nums'], r['target'])[0] for r in rows), 'SFT must use verified train-only answers'
         rng.shuffle(rows)
         model.train()
         for i, row in enumerate(rows):
@@ -191,22 +250,31 @@ def main():
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
             optimizer.step()
-            if (i + 1) % 32 == 0: print('WARM', i + 1, float(loss), flush=True)
+            if (i + 1) % 32 == 0 or (run is not None and i + 1 == len(rows)):
+                value = float(loss.detach())
+                print('WARM', i + 1, value, flush=True)
+                log_metrics(run, 'warm', {'loss': value}, i + 1)
         save(model, tokenizer, out / 'final', args, len(rows))
         return
     rows = read_rows(Path(args.data) / 'train.jsonl')
     val = read_rows(Path(args.data) / 'val.jsonl')[:64]
-    with (out / 'train.jsonl').open('w') as log:
+    total_generated, training_seconds = 0, 0.
+    with (out / 'train.jsonl').open('w') as log, gzip.open(out / 'samples.jsonl.gz', 'wt') as sample_log:
         for step in range(1, args.steps + 1):
             torch.cuda.synchronize()
             start = time.perf_counter()
             torch.cuda.reset_peak_memory_stats()
             # Complete groups always stay intact when rewards are computed.
             groups, statistics = [], []
-            for row in rng.sample(rows, M):
+            for group_index, row in enumerate(rng.sample(rows, M)):
                 g = sample_group(model, tokenizer, gen, eos, row, B)
                 A, stats = group_statistics(g['signatures'], args.method)
                 g['A'] = torch.tensor(A, device='cuda', dtype=torch.float32)
+                counts = Counter(s for s in g['signatures'] if s is not None)
+                stats['collision_group'] = float(any(n >= 2 for n in counts.values()))
+                stats['multi_correct_class_group'] = float(len(counts) >= 2)
+                if args.log_samples:
+                    sample_log.write(json.dumps(sample_record(row, g, step, group_index, args.method, args.seed)) + '\n')
                 with torch.no_grad():
                     g['old'] = torch.cat([token_logps(model, g['ids'][s:s+args.micro],
                         g['attention'][s:s+args.micro], g['P']) for s in range(0, B, args.micro)])
@@ -232,8 +300,17 @@ def main():
             # Clipping/Adam are optimizer choices, not an unbiased-update theorem.
             norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
             if not torch.isfinite(norm): raise RuntimeError('Non-finite gradient')
+            parameters = [p for p in model.parameters() if p.requires_grad]
+            before = [p.detach().clone() for p in parameters]
             optimizer.step()  # exactly one update, only after every microbatch
+            with torch.no_grad():
+                update_norm = torch.stack([(p.detach().float() - old.float()).square().sum()
+                                           for p, old in zip(parameters, before)]).sum().sqrt().item()
+            del before
             torch.cuda.synchronize()
+            elapsed = time.perf_counter() - start
+            total_generated += total_tokens
+            training_seconds += elapsed
             record = {k: sum(s[k] for s in statistics) / M for k in statistics[0]}
             reasons = Counter(r for g in groups for r in g['reasons'])
             record.update(step=step, loss=loss_value, grad_norm=float(norm),
@@ -241,9 +318,12 @@ def main():
                 generated_tokens=total_tokens, length=total_tokens / (M*B),
                 invalid_rate=sum(n for r,n in reasons.items() if r not in ('correct','wrong_value'))/(M*B),
                 truncated_rate=reasons['truncated']/(M*B), reasons=dict(reasons),
-                seconds=time.perf_counter() - start, peak_gb=torch.cuda.max_memory_allocated()/1e9)
+                seconds=elapsed, cumulative_training_seconds=training_seconds,
+                cumulative_generated_tokens=total_generated, parameter_update_norm=update_norm,
+                optimizer_steps=step, peak_gb=torch.cuda.max_memory_allocated()/1e9)
             log.write(json.dumps(record) + '\n')
             log.flush()
+            sample_log.flush()
             print(json.dumps(record), flush=True)
             if args.val_every and step % args.val_every == 0:
                 save(model, tokenizer, out / f'step-{step}', args, step)
@@ -251,7 +331,9 @@ def main():
                 with torch.random.fork_rng(devices=[torch.cuda.current_device()]):
                     torch.manual_seed(12345)
                     torch.cuda.manual_seed_all(12345)
-                    evaluate(model, tokenizer, gen, eos, val, 16, B, out / f'val-{step}.jsonl')
+                    means = evaluate(model, tokenizer, gen, eos, val, args.val_samples, B, out / f'val-{step}.jsonl')
+                log_metrics(run, 'val', means, step, commit=False)
+            log_metrics(run, 'train', record, step)
         save(model, tokenizer, out / 'final', args, args.steps)
 
 
