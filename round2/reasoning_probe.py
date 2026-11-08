@@ -1,7 +1,9 @@
 """Small, isolated prompt diagnostic. Never changes the main training protocol."""
 import argparse
+import ast
 from collections import Counter
 import gc
+from fractions import Fraction
 import json
 from pathlib import Path
 import random
@@ -17,9 +19,42 @@ SAMPLES = 4
 SELECTION_SEED = 2026110817
 MODES = ('legacy_direct', 'tagged_direct', 'reasoning')
 MAX_TOKENS = {'legacy_direct': 128, 'tagged_direct': 128, 'reasoning': 512}
+MAX_TOKENS.update({'fewshot_direct': 128, 'fewshot_reasoning': 512})
+EXAMPLES = []
+
+
+def worked_example(row):
+    steps = []
+    def visit(node):
+        if isinstance(node, ast.Constant):
+            return Fraction(node.value)
+        a, b = visit(node.left), visit(node.right)
+        if isinstance(node.op, ast.Add): value, op = a + b, '+'
+        elif isinstance(node.op, ast.Sub): value, op = a - b, '-'
+        elif isinstance(node.op, ast.Mult): value, op = a * b, '*'
+        elif isinstance(node.op, ast.Div): value, op = a / b, '/'
+        else: raise ValueError('Invalid example operator')
+        steps.append(f'({a}) {op} ({b}) = {value}.')
+        return value
+    assert verify(row['answer'], row['nums'], row['target'])[0]
+    assert visit(ast.parse(row['answer'], mode='eval').body) == row['target']
+    return ' '.join(steps) + ' This equals the target and uses each given number once. '
 
 
 def prompt(row, mode):
+    if mode.startswith('fewshot_'):
+        reasoning = mode == 'fewshot_reasoning'
+        def question(r):
+            return (f'Find an arithmetic expression equal to {r["target"]} using the numbers {r["nums"]}. '
+                    'Use each supplied number exactly once, including repeated numbers. '
+                    'The expression may use only +, -, *, / and parentheses. Negative or fractional intermediate values are allowed. '
+                    + ('You may explain your calculations in ordinary text. Solve and check the result briefly before answering. ' if reasoning else 'Give the answer directly. ')
+                    + 'Finish with exactly one <answer>final expression</answer> block, as in the examples. Do not put an equals sign inside it.')
+        messages = [{'role': 'system', 'content': 'You solve arithmetic puzzles carefully and follow the requested answer format.'}]
+        for example in EXAMPLES:
+            messages.extend([{'role': 'user', 'content': question(example)},
+                             {'role': 'assistant', 'content': (worked_example(example) if reasoning else '') + '<answer>' + example['answer'] + '</answer>'}])
+        return messages + [{'role': 'user', 'content': question(row)}]
     if mode == 'legacy_direct':
         return legacy_prompt(row)
     rules = (f'Use all these numbers exactly once: {row["nums"]}. Target: {row["target"]}. '
@@ -64,6 +99,8 @@ def main():
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--deadline', type=float, required=True)
     p.add_argument('--model-half', required=True)
+    p.add_argument('--fewshot', action='store_true')
+    p.add_argument('--questions', type=int, default=QUESTIONS)
     a = p.parse_args()
     import torch
     from transformers import AutoTokenizer, AutoModelForCausalLM, GenerationConfig, StoppingCriteria, StoppingCriteriaList
@@ -75,11 +112,22 @@ def main():
 
     a.out.mkdir(parents=True, exist_ok=True)
     source = [json.loads(s) for s in (a.root / 'code/round2/data/val.jsonl').read_text().splitlines()]
-    selected = random.Random(SELECTION_SEED).sample(source, QUESTIONS)
+    assert 1 <= a.questions <= QUESTIONS
+    selected = random.Random(SELECTION_SEED).sample(source, QUESTIONS)[:a.questions]
     model_one = json.loads((a.root / 'model.json').read_text())['path']
     models = [('1p5_raw', model_one, None), ('0p5_raw', a.model_half, None),
               ('1p5_warm', model_one, str(a.root / 'runs/shared_warm/epoch_2'))]
-    dump(a.out / 'protocol.json', {'questions': selected, 'samples': SAMPLES, 'modes': MODES,
+    modes = MODES
+    if a.fewshot:
+        modes = ('fewshot_direct', 'fewshot_reasoning')
+        models = models[:2]
+        warm = [json.loads(s) for s in (a.root / 'code/round2/data/warm.jsonl').read_text().splitlines()]
+        for row in warm:
+            if not any(x['nums'] == row['nums'] and x['target'] == row['target'] for x in EXAMPLES):
+                EXAMPLES.append(row)
+            if len(EXAMPLES) == 2: break
+        for row in EXAMPLES: worked_example(row)
+    dump(a.out / 'protocol.json', {'questions': selected, 'samples': SAMPLES, 'modes': modes, 'examples': EXAMPLES,
          'max_tokens': MAX_TOKENS, 'temperature': 1., 'top_p': 1., 'top_k': 0,
          'models': models, 'dtype': 'bfloat16', 'backend': 'cuda_sdpa',
          'deadline': a.deadline, 'purpose': 'Small validation-only diagnostic; not the main comparison.'})
@@ -96,13 +144,13 @@ def main():
         eos = model.generation_config.eos_token_id
         eos = eos if isinstance(eos, list) else [eos]
         pad = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else eos[0]
-        results = {mode: [] for mode in MODES}
+        results = {mode: [] for mode in modes}
         with (a.out / (label + '.jsonl')).open('x') as f:
             # Interleave prompt conditions so a time limit leaves matched pairs.
             for index, row in enumerate(selected):
                 if time.time() >= a.deadline - 10:
                     break
-                for mode in MODES:
+                for mode in modes:
                     if time.time() >= a.deadline - 5:
                         break
                     torch.manual_seed(18000 + index)
@@ -145,14 +193,14 @@ def main():
                         ns = sum(len(x['samples']) for x in rs)
                         tokens = sum(s['length'] for x in rs for s in x['samples'])
                         elapsed = sum(x['seconds'] for x in rs)
-                        summaries[label + '/' + m] = {'questions': len(rs), 'expected_questions': QUESTIONS,
+                        summaries[label + '/' + m] = {'questions': len(rs), 'expected_questions': a.questions,
                             'samples': ns, 'q': sum(s['correct'] for x in rs for s in x['samples']) / ns,
                             'pass4': sum(x['metrics']['pass4'] for x in rs) / len(rs),
                             'D4': sum(x['metrics']['D4'] for x in rs) / len(rs),
                             'reasons': dict(Counter(s['reason'] for x in rs for s in x['samples'])),
                             'mean_tokens': tokens / ns, 'generation_seconds': elapsed,
                             'tokens_per_second': tokens / elapsed, 'responses_per_second': ns / elapsed,
-                            'peak_gb': max(x['peak_gb'] for x in rs), 'complete': len(rs) == QUESTIONS}
+                            'peak_gb': max(x['peak_gb'] for x in rs), 'complete': len(rs) == a.questions}
                     dump(a.out / 'summary.json', summaries)
                     dump(a.out / 'progress.json', {'model': label, 'mode': mode, 'question': index + 1,
                                                  'time': time.time(), 'remaining': a.deadline - time.time()})
@@ -160,7 +208,7 @@ def main():
                     del output, encoded
         del model, tokenizer
         gc.collect(); torch.cuda.empty_cache()
-    dump(a.out / 'completed.json', {'time': time.time(), 'complete': len(summaries) == 9 and
+    dump(a.out / 'completed.json', {'time': time.time(), 'complete': len(summaries) == len(models)*len(modes) and
             all(x['complete'] for x in summaries.values()), 'cells': len(summaries)})
 
 

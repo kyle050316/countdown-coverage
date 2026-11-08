@@ -15,6 +15,8 @@ SOFT_SECONDS = 600
 HARD_SECONDS = 720
 WORK_DEADLINE = 1794177187
 MODEL_HALF = '/workspace/.hf_home/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775'
+WATCH_SERVICE = 'countdown_quick_resume'
+FEWSHOT = False
 
 
 def write(path, obj):
@@ -66,7 +68,7 @@ def run():
         raise RuntimeError('Insufficient reserve for main experiment and backups')
     if STATE.exists():
         raise RuntimeError('Do not repeat a completed or active diagnostic')
-    watch_status = subprocess.check_output(['supervisorctl', 'status', 'countdown_quick_resume'], text=True)
+    watch_status = subprocess.check_output(['supervisorctl', 'status', WATCH_SERVICE], text=True)
     if 'RUNNING' not in watch_status:
         raise RuntimeError('Independent resume watchdog must already be running')
     leader = int(subprocess.check_output(['supervisorctl', 'pid', 'countdown_round2'], text=True).strip())
@@ -90,7 +92,7 @@ def run():
         with (OUT / 'probe.log').open('x') as log:
             child = subprocess.Popen([PYTHON, '-u', str(ROOT / 'code/round2/reasoning_probe.py'),
                  '--root', str(ROOT), '--out', str(OUT), '--deadline', str(soft_deadline),
-                 '--model-half', MODEL_HALF], stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                 '--model-half', MODEL_HALF] + (['--fewshot', '--questions', '8'] if FEWSHOT else []), stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                  env={**os.environ, 'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1',
                       'TOKENIZERS_PARALLELISM': 'false', 'OMP_NUM_THREADS': '4'})
             write(OUT / 'probe_pid.json', {'pid': child.pid, 'identity': identity(child.pid)})
@@ -106,5 +108,10 @@ def run():
 
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('mode', choices=['run', 'watch']); a = p.parse_args()
+    p = argparse.ArgumentParser(); p.add_argument('mode', choices=['run', 'watch']); p.add_argument('--fewshot', action='store_true'); a = p.parse_args()
+    if a.fewshot:
+        FEWSHOT = True
+        OUT = ROOT / 'diagnostics/reasoning_fewshot'
+        STATE = OUT / 'pause.json'
+        WATCH_SERVICE = 'countdown_fewshot_resume'
     (run if a.mode == 'run' else watch)()
