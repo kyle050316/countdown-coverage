@@ -1,0 +1,248 @@
+Learning to Cover Multiple Correct Solutions — 可执行实验包
+核查日期：2026-11-07（America/New_York）
+
+交付边界
+========
+已完成：原始四页 PDF 核查、公开 parquet 全文件审计、固定题目划分、
+选中题目可解性检查、测试集解法枚举、CPU 数学/验证器/损失/小型模型测试。
+尚未执行真实 Qwen 0.5B GPU 训练；因此不提供虚构的准确率、
+显存实测或训练耗时。云端仍须先运行 20 次更新检查。
+
+文件说明
+========
+core.py          严格验证器、规范表达式签名、优势、指标、精确求解器
+prepare.py       固定版本下载、去重、划分、产生 256 条可选 SFT 样本
+train.py         单 GPU LoRA 训练、评估、共享 SFT warm start
+analyze.py       K_x 枚举、按题目配对 bootstrap；支持多个方法共同 C>=2 子集
+test_core.py     CPU 检查，可在云端训练前重跑
+audit_data.py    重新执行源数据审计
+trl_bridge.py    TRL 0.26.0 源码审计后的接入示例，非主要运行路径
+data_audit.json  此次下载原始 parquet 的实测结果及 SHA256
+data/           已生成的 2048 train / 128 val / 256 test、warm、manifest、test_classes
+validation.txt  本次本地测试记录及适用范围
+
+1. 数学核查
+===========
+保留 proposal 的定义：p_i=P_theta(G_i|x)，q=sum_i p_i，pi_i=p_i/q。
+J_x=q-(1/2)sum_i p_i^2 = D_2/2。
+B 个独立样本；错误答案的 signature=None，不能把所有错误归为一个碰撞类。
+ell_j=(n_i-1)/(B-1)（正确类成员），错误时 ell_j=0。
+A_j=B/(B-1)*(c_j-cbar)-B/(B-2)*(ell_j-ellbar)。B 必须 >=3。
+
+令 s_j=grad log P_theta(y_j|x)，v=sum_i p_i grad p_i。
+E[c_j s_j]=grad q；E[ell_j s_j]=v；
+E[cbar s_j]=(grad q)/B；E[ellbar s_j]=2v/B。
+于是 E[B^-1 sum_j A_j s_j]=grad q-v=grad J_x。
+最后的 2 来自碰撞对在全组均值里出现两次。
+
+h_j=c_j-ell_j 也给出同一无偏 score-function 梯度，但 E[h]=q-sum_i p_i^2，
+不是 J。日志应使用 Jhat=cbar-ellbar/2；不能以平均训练 reward 替代目标。
+普通中心化 h 得到 ((B-1)/B)grad q-((B-2)/B)v，改变了相对权重。
+再除以组内采样标准差，会引入与样本相关的随机缩放，不再满足该无偏结论。
+
+在固定 pi 下 J=q-(q^2/2)sum_i pi_i^2；提高 q 和分散正确类概率都有动力。
+但不能从一个随机梯度或 Adam 更新推出准确率、D16、D32 单调提高。
+反例（相同 q=.8）：
+p=(.6,.1,.1)：J=.610000，D16=2.629396；
+p=(.399,.399,.002)：J=.640797，D16=2.030945。
+所以大预算覆盖率必须直接测。这里只定义规范表达式结构多样性，不是一般推理方法语义。
+
+2. 固定的任务与数据
+==================
+主实验用 easy 数据，先让 0.5B 学会小整数表达式。
+gaijingchu/countdown-4-10-50
+revision=6803d9f440935a27cc707e72422115feb8489efb
+原 train=327680 行、17722 独立题；原 test=1024 行、991 独立题。
+这 991 道 test 题全部与 train 重叠。不能沿用原 split 做泛化实验。
+四个数字，范围 1..10；target=0..50。reward_model.ground_truth 是 numbers 和 target，
+不是参考解。数据原 prompt 要求 think/answer 标签，与本实验单表达式格式不符，已重建。
+
+扩展用原 proposal 指向的 Jiayi-Pan/Countdown-Tasks-3to4：
+revision=408f70d177020686d34a56bba5952feb45aaaee4
+只有 train=490364 行；3 个数字 240632 行，4 个数字 249732 行；
+数字范围 1..99、target=10..100；去重后 449570 题；无标准解字段。
+请不要改用 PengFeiChen 或 longphann 的同名仓库。
+两个源仓库按题目键还有 42 道交集；跨源评估也须再排除训练交集。
+
+所有题目按 (sorted(nums), target) 去重，再用 seed=2026 打乱。
+本包包含新划分：2048 train、128 val、256 test，无题目键重叠。
+同一 nums 不同 target 仍可跨 split；若研究更强的组合泛化，应按 sorted(nums)
+整体划分，并另行报告，不能悄悄更换主实验测试集。
+测试集 K>=2：218/256；K 最小 1、中位数 7、最大 81。
+枚举依赖下列固定语法；不将所有式子化简成 target。
+
+语法：只允许整数叶节点、二元 + - * /、括号、空白。
+每个给定数字按多重集恰好一次；不允许拼接、幂、整除、单目负号、浮点字面量、等号、标签。
+允许负数和分数中间值；Fraction 精确比较，不用 eval、不用浮点容差。
+加法/乘法树展开并排序，减法/除法保留顺序；例如 1+(2+3) 与 (3+1)+2 同类，
+1*2*3 与 1+2+3 不同类。规范化不做分配律或约分；这限定了结论的含义。
+达到 64 token 而没有 EOS 的样本判错，但其采样 token 仍参与损失，不能整条 mask 掉。
+
+3. 云端机器与安装
+================
+目标环境：Vast 按需单张 RTX 5090 32GB，50GB 磁盘，Python 3.11 或 3.12。
+宿主机驱动需支持 CUDA 12.8；4090 也可以使用下面的 cu128 安装。
+通过 SSH 登录后 clone 本仓库，再进入仓库目录。公开数据与模型无需私密 API key。
+
+cd /workspace
+git clone https://github.com/kyle050316/countdown-coverage.git
+cd countdown-coverage
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+python -m pip install -r requirements.txt
+python -m pip check
+nvidia-smi
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.is_bf16_supported())"
+python -m unittest -v test_core
+python -m pip freeze > environment-lock.txt
+
+应看到 CUDA=True、BF16=True，CPU 测试全通过。首次运行需要联网下载约 1GB 权重。
+使用独立环境，不混装系统已有的 torchvision、librosa、vLLM 或 FlashAttention。
+requirements 固定：transformers 4.57.3、peft .18.0、accelerate 1.12.0、datasets 4.4.1。
+这些版本不是“最新版”宣称，而是本包固定接口。日志保留完整 pip freeze。
+
+可选重新生成相同数据（建议先保留随包 data 作为对照）：
+python prepare.py --source easy --out data_rebuilt
+python audit_data.py > audit_reproduced.json
+比较 data_rebuilt/manifest.json 中的各 split SHA256，应该与随包一致。
+扩展数据用：python prepare.py --source original --out data_original
+
+4. 先检查初始模型，再决定统一 warm start
+=====================================
+python train.py eval --data data --out probe_base.jsonl --split val --limit 64 --samples 16
+
+读取 probe_base.jsonl.summary.json。q 是单样本正确率，不是 pass@16。
+q>=.01 时先尝试直接 RL；q<.01 时，三种方法都从同一个 warm/final 起跑：
+
+python train.py warm --data data --out warm --seed 0
+python train.py eval --data data --init warm/final --out probe_warm.jsonl --split val --limit 64 --samples 16
+
+warm 使用训练集内 256 题，每题一个精确验证过的解，恰好一轮；不会读取测试答案。
+若依然几乎没有正确输出，先看 format/numbers/wrong_value/truncated 原因。
+不要把“模型连任务都没学会”当成 reward 失败。必要时预先统一增加 SFT 样本，
+或用 1.5B 复验；所有方法共享新起点，额外算力另记。不要只加强 coverage 方法。
+
+5. 20 步检查、正式三方法实验
+===========================
+以下以需要 warm start 为例；不需要时删除所有 --init warm/final。
+
+python train.py train --data data --init warm/final --method coverage --steps 20 --val-every 0 --micro 2 --out profile --seed 0
+
+profile/train.jsonl 中记录每步时间、显存、有效 token、q、J、碰撞、无效比例、梯度范数。
+忽略首几步，取后 15 步时间中位数用于预算。profile 是试跑，正式运行从共享初始 adapter 重启。
+显存不足只改 --micro 1；保持 B=8 和 m=8。每步仍固定 64 个回答，梯度累加后只更新一次。
+
+python train.py train --data data --init warm/final --method binary   --out runs/binary_s0   --seed 0
+python train.py train --data data --init warm/final --method matched  --out runs/matched_s0  --seed 0
+python train.py train --data data --init warm/final --method coverage --out runs/coverage_s0 --seed 0
+
+binary：正确性 reward，组内减均值/样本标准差，epsilon0=1e-4。
+matched：B/(B-1)*(c-cbar)，无 std，隔离碰撞项的影响。
+coverage：proposal 修正后的 A，无 std。
+可选 naive：对 h 直接中心化，作为有偏优势消融，不是必需主基线。
+初始 checkpoint（若 warm 则是 warm/final）也需要测试。
+MaxRL 可作为后续研究扩展；当前包没有实现，不把普通 RLOO 冒充 MaxRL。
+
+默认：LoRA q_proj/v_proj，r=16，alpha=32，dropout=0，AdamW lr=5e-5，weight_decay=0；
+300 次更新，m=8，B=8，Lmax=64，epsilon=.2，无 critic、无 KL。
+每个方法 19200 个训练回答，至多 1228800 个生成 token。
+每 100 步固定 64 验证题各 16 个样本；正式终点评估使用预声明的第 300 步。
+若改用验证集选 checkpoint，必须预声明选择规则，所有方法享有相同调参预算。
+主实验将 --seed 换为 1、2，再各做一遍三方法；data split 和 warm adapter 保持不变。
+
+6. 最终评估和统计
+================
+mkdir -p eval
+python train.py eval --data data --init warm/final --split test --samples 64 --seed 1000 --out eval/initial.jsonl
+python train.py eval --data data --init runs/binary_s0/final --split test --samples 64 --seed 1000 --out eval/binary_s0.jsonl
+python train.py eval --data data --init runs/matched_s0/final --split test --samples 64 --seed 1000 --out eval/matched_s0.jsonl
+python train.py eval --data data --init runs/coverage_s0/final --split test --samples 64 --seed 1000 --out eval/coverage_s0.jsonl
+python analyze.py compare --files eval/binary_s0.jsonl eval/matched_s0.jsonl eval/coverage_s0.jsonl --classes data/test_classes.jsonl --out eval/comparison_s0.json
+
+若没有 warm start，initial 那条命令去掉 --init。
+每种方法测试 256*64=16384 个回答；测试也会花费大量 GPU 时间。
+不要为得到好结果反复使用 test 选择温度、提示、超参数或 seed。
+温度固定 1、top_p=1、top_k=0、repetition_penalty=1，训练/评估一致。
+每题输出 C/M；D_N 用组合数的无放回子集估计，N=1,2,4,8,16,32；pass@N 单独报告。
+不要用 sum[1-(1-n_i/M)^N] 的 plug-in 估计替代 proposal 的无偏 U-statistic。
+不需要均匀采样解类或知道所有正确解，估计式只要求回答独立同分布。
+条件集中度 kappa=sum n_i(n_i-1)/(C(C-1))，仅在所有方法共同 C>=2 的题上比较，
+报告 included fraction；低 q 下这个子集很小，不能把它当成全测试集结论。
+K>=2 子集由固定枚举器在训练前定义；不按模型表现挑题。
+
+预声明成功标准：coverage 相对 binary 和 matched 的 D16、D32 都提高；
+q 下降不超过 0.01（一个绝对百分点）；共同子集 kappa 降低。
+更严格的统计表达：配对 95% CI 的覆盖率差下界 >0；准确率差下界 >-.01。
+256 道题和 3 个 seed 可能给出较宽 CI，不显著就报告不确定。
+analyze.py 的 CI 是单个 seed 内按题目配对 bootstrap（5000 次），
+不能据此声称已经反映训练 seed 随机性。三个 seed 分别报结果与均值/标准差；
+正式更大样本实验可做先重采样 seed、再重采样共同题目的分层 bootstrap。
+绘制 q 和 D16 对更新数曲线，同时报告实际生成 token 和耗时；
+固定回答数量不等于固定 token 数，额外按相近 token 预算做敏感性比较。
+
+7. 实现核查与排错
+================
+模型默认 generation_config 不是理论设置。该 Qwen 固定版本默认 temperature=.7、
+top_p=.8、top_k=20、repetition_penalty=1.1。train.py 新建 GenerationConfig 覆盖全部。
+生成有温度/截断而 loss 用原始 softmax 时，score-function 无偏论证不再适用。
+Prompt token 不参与 loss；EOS 要参与；EOS 后 padding 不参与。没有 EOS 的样本仍保留。
+签名只能读取当前回答，不将同组之前的回答放进 prompt，也不重复重置随机种子。
+不把浮点 final value 当签名，否则所有正确答案都只剩一个类。
+
+OOM：--micro 1；不要先减少 B。若生成本身 OOM，分小批独立采样并汇齐 B 后算 reward。
+q=0：看原始回答和错误类型；全错组 A=0，纯 RL 没信号；使用共享 warm start。
+全对组 A=0：可能组内类频数完全相等，或全部同类；不是 bug。
+6/2 类计数组应该得到常见类 -4/21、稀有类 4/7。
+loss 接近 0：零均值优势很常见，检查 grad_norm、q、J、D16，不只看 loss 数值。
+clip_fraction=0：本方案每批只更新一次，在求导时 theta=theta_old，ratio≈1，属于预期。
+max_old_new_logp_delta 很大：检查 dropout、旧概率是否 detach、更新是否发生在组内、
+模型是否已切换权重，以及采样/teacher-forcing 的位置和掩码。
+标准差不要用于 coverage 和 matched；开它就是另一种有偏算法。
+修改 lr：无 std 的 A 比 binary 标准化 A 小，先比较同 lr，再用等预算验证网格
+{2e-5,5e-5,1e-4} 做敏感性分析；不保证这三个点一定提升。
+q 上升但 D16 不升：看 kappa、类数；也可能模型只更擅长单一路径。
+D16 上升但 q 掉太多：不满足 proposal 主标准，不能宣称成功；报告 Pareto 取舍。
+NaN：查看 first bad step、除零、mask；Fraction 验证器不会产生浮点 NaN。
+网络下载失败：先确认公开 URL 和网络，再重试；不将空数据或失败下载当作训练输入。
+输出路径已存在：换新路径；代码主动防止不同方法日志混写。
+中断恢复：保存的是 adapter 快照，没有 optimizer/RNG 精确恢复状态。
+可用 --init 继续探索，但这不是原实验的无缝续跑；正式对照建议从共同起点重跑。
+
+TRL 0.26.0 对应配置见 trl_bridge.py。scale_rewards='none' 仍然减组均值。
+reward callback 必须返回 rtilde=B/(B-1)c-B/(B-2)ell；不要返回 h 后用默认标准化。
+单 GPU gen_batch=64、per_device_batch=2、grad_accum=32、num_iterations=1。
+多 GPU 下该版先在各 rank 调 reward callback，再 gather 标量 reward：
+如果一组被切到不同 rank，只 gather 标量已来不及补碰撞，需先汇总 signatures。
+训练主路径采用可读的自写循环，避免这类隐藏组边界和默认值。
+若使用 TRL，要额外对齐 EOS、特殊 token 解码、prompt 模板，再比较两条路径。
+
+8. 预算（估算，不是测速结果）
+===========================
+预算以实际 Vast 报价及短试跑为准，尚未测量 GPU 吞吐。
+每 run 训练时间（小时）约为 300 * 每步秒数 / 3600，另加验证和测试。
+先跑 20 步，用后 15 步中位数估时。评估生成量较大，应单独测速。
+停止实例会中止进程；磁盘保留并继续收费；Destroy 会删除实例磁盘。
+当前只保存 adapter 快照，不支持优化器/RNG 精确断点恢复。
+实验结束后先下载 runs、eval、manifest 和环境记录，再停止或删除实例。
+
+来源
+====
+原用户上传 PDF：Learning to Cover Multiple Correct Solutions，4 页。
+https://huggingface.co/datasets/Jiayi-Pan/Countdown-Tasks-3to4
+https://huggingface.co/datasets/gaijingchu/countdown-4-10-50
+https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct
+https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/7ae557604adf67be50417f59c2c2f167def9a775/generation_config.json
+https://huggingface.co/docs/trl/v0.26.0/grpo_trainer
+https://github.com/huggingface/trl/blob/v0.26.0/trl/trainer/grpo_trainer.py
+https://huggingface.co/docs/transformers/v4.57.3/en/main_classes/text_generation
+https://arxiv.org/abs/2402.03300
+https://arxiv.org/abs/2503.20783
+https://arxiv.org/abs/2602.02710
+https://pytorch.org/get-started/previous-versions/
+https://www.runpod.io/pricing
+https://docs.runpod.io/pods/pricing
+
+随包 data 的题目来自 gaijingchu 的公开数据集，卡片标示 MIT；题目重新去重并划分，
+prompt、warm 解和解法枚举由本包生成。未打包模型权重或他人框架源码。

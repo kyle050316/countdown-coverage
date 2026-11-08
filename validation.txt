@@ -1,0 +1,37 @@
+Local validation — 2026-11-07
+
+Environment: Python 3.11.9; macOS ARM64; CUDA unavailable.
+Versions: {"torch": "2.7.1", "transformers": "4.57.3", "peft": "0.18.0", "numpy": "2.1.3", "accelerate": "1.12.0", "datasets": "4.4.1"}
+
+9 tests passed. They include exhaustive categorical-policy gradient expectations,
+verifier rejection cases, brute-force versus dynamic-programming class enumeration,
+subset coverage identity, EOS/padding masks, microbatch gradient equivalence,
+tiny randomly initialized Qwen backward, tiny Qwen generation/teacher-forcing
+log-probability agreement, LoRA update and adapter save/reload.
+Synthetic three-method paired-bootstrap analysis and CLI syntax checks passed.
+No full-sized Qwen weights were loaded and no cloud GPU training was run.
+The optional TRL bridge is source-audited only, not an end-to-end tested trainer.
+
+Data: both public parquet datasets downloaded successfully, checked at pinned
+commits recorded in data_audit.json. Main split keys are disjoint and all 2432
+selected questions have a legal rational-arithmetic solution.
+Held-out enumeration: 218/256 with K>=2; min=1, median=7, max=81.
+Original-source alternate 2432 selected questions also passed solvability checks.
+
+test_enumerator (test_core.CoreTests.test_enumerator) ... ok
+test_enumerator_against_brute_force (test_core.CoreTests.test_enumerator_against_brute_force) ... ok
+test_group_examples (test_core.CoreTests.test_group_examples) ... ok
+test_lora_generation_and_reload (test_core.CoreTests.test_lora_generation_and_reload) ... <local-environment>/site-packages/peft/utils/save_and_load.py:295: UserWarning: Could not find a config file in  - will assume that the vocabulary was not modified.
+  warnings.warn(
+ok
+test_loss_gradients_and_microbatches (test_core.CoreTests.test_loss_gradients_and_microbatches) ... ok
+test_metrics_subset_identity (test_core.CoreTests.test_metrics_subset_identity) ... ok
+test_tiny_qwen_backward (test_core.CoreTests.test_tiny_qwen_backward) ... ok
+test_unbiased_gradient_exhaustive (test_core.CoreTests.test_unbiased_gradient_exhaustive) ... ok
+test_verifier_and_classes (test_core.CoreTests.test_verifier_and_classes) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 3.530s
+
+OK
+Max exhaustive gradient error: 3.941291737419306e-15

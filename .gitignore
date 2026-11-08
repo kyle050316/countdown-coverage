@@ -1,0 +1,25 @@
+# Local environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+.cache/
+# Credentials
+.env
+.env.*
+*.pem
+*.key
+.ssh/
+# Training products (fixed data/*.jsonl are intentionally versioned)
+runs/
+eval/
+logs/
+warm/
+profile*/
+probe*.jsonl*
+*.safetensors
+*.pt
+*.pth
+*.bin
+wandb/

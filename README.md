@@ -1,0 +1,66 @@
+# Countdown Coverage
+
+“Learning to Cover Multiple Correct Solutions”的小规模复现实验：比较正确性奖励与正确解覆盖率优势。
+
+**状态：已有 CPU 验证；尚未完成真实 Qwen 0.5B 云端训练。** 主训练路径是可读的单卡循环；`trl_bridge.py` 仅为接入示例。
+
+## 内容
+
+- `core.py`：安全表达式验证、解类规范化、修正优势、覆盖率指标。
+- `train.py`：Qwen2.5-0.5B-Instruct + LoRA，支持 warm/train/eval。
+- `data/`：固定的 2048 train / 128 val / 256 test，以及训练集内的 256 条 warm 示例。
+- `prepare.py` / `audit_data.py`：按固定上游版本重建与审计数据。
+- `analyze.py`：配对 bootstrap 比较。
+- [完整实验说明](EXPERIMENT_GUIDE.txt)：公式、三组实验、最终评估、限制及排错。
+- [已有测试记录](validation.txt)；[数据来源](DATA_PROVENANCE.md)。
+
+## 云端安装（RTX 5090）
+
+在有兼容驱动的 Linux GPU 机器上，使用 Python 3.11 或 3.12：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+python -m pip install -r requirements.txt
+python -m unittest -v test_core
+python -m pip freeze > environment-lock.txt
+```
+
+CPU 测试可在无 GPU 的机器上执行，只需安装该平台对应的 PyTorch。完整训练需要 CUDA 和 BF16。
+
+## 首轮运行
+
+先测初始单样本正确率：
+
+```bash
+python train.py eval --out eval/probe_base.jsonl --split val --limit 64 --samples 16
+```
+
+若 q < 0.01，按完整说明完成共同 warm start，并为后续命令添加 `--init warm/final`；所有方法必须使用同一起点。
+
+```bash
+python train.py train --method coverage --steps 20 --val-every 0 --out runs/profile_s0
+```
+
+短试跑通过后，丢弃 profile 模型，正式从共同起点训练：
+
+```bash
+python train.py train --method binary --steps 300 --seed 0 --out runs/binary_s0
+python train.py train --method matched --steps 300 --seed 0 --out runs/matched_s0
+python train.py train --method coverage --steps 300 --seed 0 --out runs/coverage_s0
+```
+
+输出目录必须是新目录，防止混淆运行。显存不足先将 `--micro 2` 改为 `--micro 1`。评估、统计命令见完整说明。
+
+## 合作约定
+
+1. 队员各自 clone，并在各自分支修改代码，合并前复查差异。
+2. 一次正式运行记录 Git commit、配置、数据 manifest、依赖版本及输出目录。
+3. 共享一张 GPU 时正式任务依次运行；各自云端代码目录分开，避免覆盖。
+4. 固定数据划分和解类定义；不要用测试集挑选参数。
+5. 模型、训练日志和密钥不提交 Git。需要分享结果时使用约定的结果存储位置。
+6. GitHub 仓库权限与 Vast SSH 权限分别管理；取得仓库权限不会自动获得 GPU 登录权限。
+
+模型权重在首次执行时从 Hugging Face 下载；仓库不包含权重，也不包含原始 proposal PDF。

@@ -1,0 +1,152 @@
+{
+  "Jiayi-Pan_train-00000-of-00001": {
+    "rows": 490364,
+    "schema": "target: int64\nnums: list<element: int64>\n  child 0, element: int64\n-- schema metadata --\nhuggingface: '{\"info\": {\"features\": {\"target\": {\"dtype\": \"int64\", \"_type\"' + 93",
+    "example": {
+      "target": 98,
+      "nums": [
+        44,
+        19,
+        35
+      ]
+    },
+    "n_counts": {
+      "3": 240632,
+      "4": 249732
+    },
+    "nums_range": [
+      1,
+      99
+    ],
+    "target_range": [
+      10,
+      100
+    ],
+    "unique_problems": 449570,
+    "duplicate_rows": 40794,
+    "max_multiplicity": 5
+  },
+  "gaijingchu_train": {
+    "rows": 327680,
+    "schema": "target: int64\nnums: list<element: int64>\n  child 0, element: int64\ndata_source: string\nprompt: list<element: struct<content: string, role: string>>\n  child 0, element: struct<content: string, role: string>\n      child 0, content: string\n      child 1, role: string\nability: string\nreward_model: struct<ground_truth: struct<numbers: list<element: int64>, target: int64>, style: string>\n  child 0, ground_truth: struct<numbers: list<element: int64>, target: int64>\n      child 0, numbers: list<element: int64>\n          child 0, element: int64\n      child 1, target: int64\n  child 1, style: string\nextra_info: struct<index: int64, split: string>\n  child 0, index: int64\n  child 1, split: string\n-- schema metadata --\npandas: '{\"index_columns\": [], \"column_indexes\": [], \"columns\": [{\"name\":' + 891",
+    "example": {
+      "target": 17,
+      "nums": [
+        2,
+        1,
+        5,
+        4
+      ],
+      "data_source": "countdown",
+      "prompt": [
+        {
+          "content": "A conversation between User and Assistant. The user asks a question, and the Assistant solves it. The assistant first thinks about the reasoning process in the mind and then provides the user with the answer.\nUser: Using the numbers [2, 1, 5, 4], create an equation that equals 17. You can use basic arithmetic operations (+, -, *, /) and each number can only be used once. Show your work in <think> </think> tags. And return the final answer in <answer> </answer> tags, for example <answer> (1 + 2) * 3 </answer>.\nPlease verbalize your thinking process aloud as if you are brainstorming.\nAssistant: Let me solve this step by step.\n<think>",
+          "role": "user"
+        }
+      ],
+      "ability": "math",
+      "reward_model": {
+        "ground_truth": {
+          "numbers": [
+            2,
+            1,
+            5,
+            4
+          ],
+          "target": 17
+        },
+        "style": "rule"
+      },
+      "extra_info": {
+        "index": 0,
+        "split": "train"
+      }
+    },
+    "n_counts": {
+      "4": 327680
+    },
+    "nums_range": [
+      1,
+      10
+    ],
+    "target_range": [
+      0,
+      50
+    ],
+    "unique_problems": 17722,
+    "duplicate_rows": 309958,
+    "max_multiplicity": 71
+  },
+  "gaijingchu_test": {
+    "rows": 1024,
+    "schema": "target: int64\nnums: list<element: int64>\n  child 0, element: int64\ndata_source: string\nprompt: list<element: struct<content: string, role: string>>\n  child 0, element: struct<content: string, role: string>\n      child 0, content: string\n      child 1, role: string\nability: string\nreward_model: struct<ground_truth: struct<numbers: list<element: int64>, target: int64>, style: string>\n  child 0, ground_truth: struct<numbers: list<element: int64>, target: int64>\n      child 0, numbers: list<element: int64>\n          child 0, element: int64\n      child 1, target: int64\n  child 1, style: string\nextra_info: struct<index: int64, split: string>\n  child 0, index: int64\n  child 1, split: string\n-- schema metadata --\npandas: '{\"index_columns\": [], \"column_indexes\": [], \"columns\": [{\"name\":' + 891",
+    "example": {
+      "target": 4,
+      "nums": [
+        1,
+        5,
+        3,
+        8
+      ],
+      "data_source": "countdown",
+      "prompt": [
+        {
+          "content": "A conversation between User and Assistant. The user asks a question, and the Assistant solves it. The assistant first thinks about the reasoning process in the mind and then provides the user with the answer.\nUser: Using the numbers [1, 5, 3, 8], create an equation that equals 4. You can use basic arithmetic operations (+, -, *, /) and each number can only be used once. Show your work in <think> </think> tags. And return the final answer in <answer> </answer> tags, for example <answer> (1 + 2) * 3 </answer>.\nPlease verbalize your thinking process aloud as if you are brainstorming.\nAssistant: Let me solve this step by step.\n<think>",
+          "role": "user"
+        }
+      ],
+      "ability": "math",
+      "reward_model": {
+        "ground_truth": {
+          "numbers": [
+            1,
+            5,
+            3,
+            8
+          ],
+          "target": 4
+        },
+        "style": "rule"
+      },
+      "extra_info": {
+        "index": 0,
+        "split": "test"
+      }
+    },
+    "n_counts": {
+      "4": 1024
+    },
+    "nums_range": [
+      1,
+      10
+    ],
+    "target_range": [
+      0,
+      50
+    ],
+    "unique_problems": 991,
+    "duplicate_rows": 33,
+    "max_multiplicity": 2
+  },
+  "gaijingchu_overlap_keys": 991,
+  "gaijingchu_union_unique": 17722,
+  "cross_dataset_overlap_keys": 42,
+  "checked_date": "2026-11-07 America/New_York",
+  "dedup_key": "(tuple(sorted(nums)), target)",
+  "gaijingchu_ground_truth_mismatches": 0,
+  "Jiayi-Pan/Countdown-Tasks-3to4": {
+    "sha": "408f70d177020686d34a56bba5952feb45aaaee4",
+    "private": false,
+    "gated": false
+  },
+  "gaijingchu/countdown-4-10-50": {
+    "sha": "6803d9f440935a27cc707e72422115feb8489efb",
+    "private": false,
+    "gated": false
+  },
+  "files_sha256": {
+    "gaijingchu_test.parquet": "cbf7cedaadd6614ad997eee0dced7bb0b9535686cc842344975cf86c98a4c95d",
+    "gaijingchu_train.parquet": "e12b68df479e53f82eb31ffb4dc385eafb93f3d3bb829904ea89a1ce2b554afc",
+    "Jiayi-Pan_train-00000-of-00001.parquet": "a1b37bea0f439c858b11b908daa682e521f13f9592f1866b08650f58b730d126"
+  }
+}

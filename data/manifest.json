@@ -1,0 +1,20 @@
+{
+  "repo": "gaijingchu/countdown-4-10-50",
+  "revision": "6803d9f440935a27cc707e72422115feb8489efb",
+  "split_seed": 2026,
+  "raw_rows": 328704,
+  "unique_problems": 17722,
+  "sizes": {
+    "train": 2048,
+    "val": 128,
+    "test": 256
+  },
+  "selected_num_counts": {
+    "4": 2432
+  },
+  "rule": "all leaves exactly once; rational and negative intermediates allowed",
+  "train.jsonl_sha256": "ba3a792d2c6d0288dd564080fb04df851c95cace94b5ffc52c1f7a0fdd32be79",
+  "test.jsonl_sha256": "8638ec86b812095edd19b555ec42bebeda79fc40b66686ed0e756babb7cb47f9",
+  "val.jsonl_sha256": "840fb7897786c2b86e3f1f860112cfece71dde37f7436c81a6258e9fdb259890",
+  "warm.jsonl_sha256": "c501937ab0326a65687fccc1ac54ae4eba5d3bcc5a13eef674f468f72ec0b26b"
+}
