@@ -1,0 +1,83 @@
+Round 2: Countdown multi-solution coverage, 2026-11-08
+
+This is an eight-hour, single-RTX-5090 exploratory experiment. It is not a full
+replication of the distributed Qwen/ms-swift GRPO recipe. The cloud plan.json,
+model.json, code_hashes.json and later protocol_locked.json record the exact run.
+
+Cloud root: /workspace/countdown-round2-20261108
+Independent instance Stop deadline: 2026-11-08 22:43:07 UTC (17:43:07 New York).
+GPU work deadline: 22:33:07 UTC. Stop preserves disk; storage remains billed.
+Old experiments remain untouched in /workspace/countdown-coverage.
+
+Model: Qwen/Qwen2.5-1.5B-Instruct, revision
+989aa7980e4cf806f80c7fef2b1adb7bc71aa306. All seven public model files are
+verified against Hugging Face's pinned SHA-256 / Git blob hashes. Official
+ModelScope download is used because this host cannot directly reach Hugging Face.
+
+Shared initialization: LoRA rank 16, alpha 32, all-linear, zero dropout; BF16.
+1024 uniformly selected training questions, exactly two supervised expressions
+per question; prefer a second canonical solution with a different operator family.
+Single-solution questions repeat their one solution so every question has equal
+weight. SFT uses per-example mean completion-token loss, not prompt loss.
+Three SFT epochs, effective batch 16, microbatch 4, AdamW lr 1e-4, weight decay 0,
+gradient norm clip 1, 5% learning-rate warmup. The shared checkpoint is chosen only
+on validation before RL, by D8 among checkpoints within .02 of the best q.
+
+Data: retain the fixed 2048 training / 128 validation questions. The new 256 test
+questions exclude all original train, validation and test questions by sorted
+numbers plus target. train_probe excludes every SFT question. A separate uniform
+sample of 128 training questions calibrates the correctness constraint.
+No solver answer dictionaries are supplied to RL or inference. Canonicalization
+merges associative/commutative + and *; subtraction/division remain directional.
+
+Planned arms, all sharing the same initialization, prompt schedule per seed,
+sampling and one-update training loop:
+  binary: standardized correctness, GRPO-style single on-policy update.
+  coverage: original unbiased centered D2/2 gradient estimator.
+  correctness: raw weight 2*C, matched estimator/scaling control for fixed.
+  fixed: C + averaged singleton, lambda=1.
+  adaptive: lambda*C + averaged singleton; correctness-feedback lambda update.
+
+With 16 fresh iid responses per question, averaged singleton for a correct
+response in a class of count n is choose(16-n,7)/choose(15,7). This is the exact
+average over all eight-response subgroups containing that response, and yields
+the score-function gradient of D8/8. It is zero for incorrect responses. Never
+group-center or standardize this dependent reward. Lambda is fixed before each
+rollout and updated afterward, using EMA decay .9, rate .05, cap 5, and denominator
+max(qmin,.05). qref is the larger of shared-initialization q and mean binary-final
+q on independent draws from the fixed training calibration sample;
+qmin=qref-min(.02,.1*qref). This is a training correctness target, not a guarantee
+for held-out accuracy. A persistent gap at lambda=5 is reported as unmet.
+
+RL defaults to 4 questions x 16 responses/update, max completion length 128,
+temperature 1, top_p 1, top_k 0, dropout 0. Shared sequence score is the sum over
+completion tokens including first EOS; exclude prompt and padding. Divide only
+by total rollout responses. Single fresh on-policy update, no KL, no entropy bonus,
+no format reward. All methods skip the optimizer when all weights in the complete
+rollout are zero, avoiding momentum-only updates; rollout and optimizer counts are
+logged separately. LR starts at 3e-6 with ten-step warmup, to be locked after pilot.
+This differs from the prior fixed-64-token loss scaling and q/v-only LoRA.
+
+Stages: prepare -> review actual held-out signal -> pilot -> lock main protocol
+-> comparison -> final test -> verified local backup. No automatic continuation
+past a failed startup signal check. The final main steps/arm count are determined
+from actual throughput and reserved evaluation time, before final test access.
+
+Logs include all generated responses, verifier reasons, canonical signatures,
+per-response weights, q, unique classes, singleton/collision counts, zero-weight
+groups, gradient/update norms, lambda, runtime and memory. Checkpoints include
+adapters plus optimizer/RNG state. Automatic resume is intentionally disabled.
+
+After SSH login, inspect progress with:
+  cat /workspace/countdown-round2-20261108/status.json
+  supervisorctl status countdown_round2 countdown_round2_guard
+  tail -f /workspace/countdown-round2-20261108/logs/shared_warm.log
+  nvidia-smi
+
+Literature/engineering references:
+https://github.com/QwenLM/Qwen3/blob/main/docs/source/training/ms_swift.md
+https://arxiv.org/abs/2509.06941
+https://arxiv.org/abs/2503.14476
+
+Only results from executed runs support conclusions. Code tests establish the
+estimator identities and masking behavior, not that the proposed method wins.
