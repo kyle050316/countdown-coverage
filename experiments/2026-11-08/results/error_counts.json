@@ -1,0 +1,48 @@
+{
+  "initial_test": {
+    "wrong_value": 10518,
+    "numbers": 4075,
+    "correct": 189,
+    "format": 1545,
+    "division_by_zero": 49,
+    "truncated": 8
+  },
+  "binary_s0_test": {
+    "wrong_value": 15743,
+    "format": 54,
+    "numbers": 82,
+    "correct": 505
+  },
+  "coverage_s0_test": {
+    "wrong_value": 15551,
+    "correct": 673,
+    "format": 73,
+    "numbers": 86,
+    "truncated": 1
+  },
+  "binary_s1_test": {
+    "correct": 688,
+    "wrong_value": 15426,
+    "numbers": 177,
+    "format": 93
+  },
+  "coverage_s1_test": {
+    "wrong_value": 14575,
+    "format": 149,
+    "numbers": 1247,
+    "correct": 412,
+    "division_by_zero": 1
+  },
+  "binary_s2_test": {
+    "correct": 702,
+    "wrong_value": 15617,
+    "numbers": 44,
+    "format": 21
+  },
+  "coverage_s2_test": {
+    "wrong_value": 15861,
+    "correct": 444,
+    "format": 17,
+    "numbers": 62
+  }
+}

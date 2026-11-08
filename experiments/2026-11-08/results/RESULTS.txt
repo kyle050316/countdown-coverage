@@ -1,0 +1,53 @@
+Countdown coverage 与 GRPO 对照实验（2026-11-08）
+
+结论：本次验证了 coverage 的可运行性和提高正确解覆盖的能力。三个训练种子的 D32 均高于 GRPO；同题多解的明显改善集中在 seed 1，仍存在正确率取舍和种子稳定性问题。
+
+固定实验设计：Qwen2.5-0.5B-Instruct + LoRA；使用 gaijingchu/countdown-4-10-50 的固定 2048/128/256 划分。所有方法从同一个 warm_002/final adapter 开始，256 条热启动样本全部属于训练集；本次没有额外 SFT。
+两方法 × 3 seeds（0、1、2）× 300 optimizer updates。每步 8 道题、每题 8 个回答；microbatch=8，lr=5e-5，最大输出64 tokens，temperature=1，top_p=1。相同种子下题目顺序及共同训练配置完全一致。
+对照为仓库 binary 的 GRPO-style 实现：单次 fresh on-policy 更新、KL=0、固定最大长度归一化损失；binary 使用组内标准差标准化优势。coverage 沿用仓库原有公式。未加入 matched 消融，因此差异涉及整个优势公式及其尺度。
+固定使用第300步最终模型；每100步的验证曲线用于诊断，没有按测试结果选择检查点。每个最终模型及共同热启动均在256道测试题上采样64次，评估seed为1000+训练seed，共同起点为1000。
+
+完整测试集结果（q 为单次回答正确率；D16、D32 为相应采样预算下每题预期正确解类数；多解题数是在64次实际回答中观察到至少2类正确解的题数）：
+model              q(%)      D16       D32       多解题数/256
+initial              1.154   0.15828   0.27939   20
+binary_s0            3.082   0.04901   0.05270    0
+coverage_s0          4.108   0.07759   0.08402    0
+binary_s1            4.199   0.04395   0.04492    0
+coverage_s1          2.515   0.18865   0.25830   27
+binary_s2            4.285   0.04297   0.04297    0
+coverage_s2          2.710   0.07016   0.08646    1
+
+三个训练seed的均值 ± 样本标准差（这不是95%置信区间）：
+binary: q=3.855% ± 0.671个百分点；D16=0.04531 ± 0.00324；D32=0.04686 ± 0.00515。
+coverage: q=3.111% ± 0.869个百分点；D16=0.11213 ± 0.06637；D32=0.14293 ± 0.09992。
+平均D32为GRPO的3.05倍；平均正确率变化为-0.745个百分点。seed 1、2的正确率点估计分别下降1.685和1.575个百分点，不能用均值掩盖这种差异。
+
+各seed的 D32 配对差值（coverage−binary）及95%题目bootstrap区间：
+seed 0: +0.03131, 95% CI [0.00203, 0.06156]
+seed 1: +0.21338, 95% CI [0.12946, 0.30595]
+seed 2: +0.04349, 95% CI [0.01501, 0.07509]
+区间使用5000次配对题目bootstrap，只描述单个训练seed内题目层面的不确定性；训练seed的变异另行报告。三组q差值的题目bootstrap区间均跨0。seed 2的D16差值区间也包含0。
+
+为什么还不能宣称稳定提升同题多解：D32 = pass@32 + (D32−pass@32)。seed 0 的收益全部来自解出更多题；seed 1 的额外正确解类数增加0.11772，95%区间[0.07154,0.16987]；seed 2仅一题出现多类正确解，额外解类收益的区间包含0。GRPO三个seed均未在64次回答中观察到同题多类正确解。
+共同热启动的D32为0.27939，高于三个训练后coverage模型的D32。当前RL提高了回答正确率，但仍出现正确解覆盖范围收缩；coverage相对GRPO减轻了这一现象。同题多解可行性有数据支持，跨seed稳定改善尚未建立。
+预先枚举的多解题子集有218题，结果完整保存于summary.csv；该子集上coverage的平均q约3.072%，GRPO约2.733%。不能用子集替代完整测试集的主要结论。共同至少有2个正确回答的题目只有seed0的8题、seed2的8题；seed1没有这样的共同题目，因此条件碰撞率不足以作为主要证据。
+正确解类按仓库的规范化表达式树定义，合并加法与乘法的交换、结合等价，使用精确有理数判题。该定义没有合并所有代数恒等变换，衡量的是这种定义下的结构多样性。
+
+低正确率与稳定性：六次训练的loss和梯度均有限，实际adapter更新得到确认。GRPO的非零梯度步占比为13.6%，coverage为48.9%；许多零梯度步仍有Adam动量导致的参数变化。全部答错的组仍然很多，稀疏奖励和训练后分布集中仍是后续需要解决的问题。
+本地已重新判题并重算全部268,800个正式训练/验证/测试回答；训练优势和奖励也逐组复算通过。代码、数据manifest、依赖锁文件和初始adapter的SHA在六次训练中完全一致。初始adapter与本地副本的SHA也一致。
+中途加入额度保护时，正在运行的shell入口文件被延长，造成已完成的binary_s2训练返回后包装脚本退出127。五组已完成结果全部通过300步/2400组/最终权重一致性检查后，仅恢复剩余coverage_s2与最终测试；没有重跑或筛选训练结果。详见results/night/recovery.json。
+
+GitHub结果目录保存内容：
+- summary.csv、seed_aggregate.json：全测试集与预定义多解题子集的指标。
+- paired_comparisons.json：按seed保存的配对区间；训练seed不确定性不混入题目区间。
+- training_summary.json、error_counts.json：训练信号与回答错误类型汇总。
+- test_comparison、diversity_decomposition、coverage_curve、paired_differences、validation_learning、learning_signal：PNG与PDF图。
+
+完整本地实验包还保存：
+- answer_examples.json：按公开的确定性规则挑选的收益、损失、相同结果和多解示例；仅作说明，非代表性抽样。
+- results/night/*_s*/samples.jsonl.gz：所有训练原始回答、判题理由、解类、优势和碰撞项。
+- results/night/eval/*_test.jsonl：每题64个测试原始回答；模型、生成参数与seed有配套config。
+- results/night/*_s*/final 与 step-*：LoRA adapter快照，非含optimizer/RNG的精确续训检查点。
+- results/run_logs：控制台日志与退出码；原始失败日志保留。
+
+训练代码commit：d2d1d500db794deab5a64bee5512bb966aff1c98；base model revision：7ae557604adf67be50417f59c2c2f167def9a775。实验代码截至commit 5af833d255196913647178431a0530cfa9f0578c。本报告、结果图和指标汇总获用户授权上传到GitHub实验分支experiments/2026-11-08-coverage-grpo的experiments/2026-11-08/results目录。完整原始回答与LoRA检查点保存在本地实验包。
