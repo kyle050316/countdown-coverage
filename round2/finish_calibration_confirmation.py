@@ -30,7 +30,7 @@ def main():
     if not (ROOT/'GPU_COMPLETE').exists() or not (OUT/'resumed.json').exists():
         finish('skipped_main_not_complete_or_not_resumed'); return
     completed = json.loads((OUT/'completed.json').read_text())
-    if completed['complete']:
+    if completed['complete'] and not completed.get('budget_exhausted'):
         finish('already_complete'); return
     if (ROOT/'STOP_REQUESTED').exists() or DEADLINE-time.time() < 300:
         finish('skipped_insufficient_remaining_budget'); return

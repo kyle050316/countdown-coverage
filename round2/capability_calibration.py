@@ -177,6 +177,14 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(source['path'], local_files_only=True)
     results = read(a.out/'summary.json') if a.resume_confirmation else {}
 
+    def cell_finished(name):
+        if not results.get(name, {}).get('complete'):
+            return False
+        mode = results[name]['config']['prompt']
+        cap = 128 if mode in ('legacy', 'boxed_direct') else REASONING_TOKENS
+        last = rows(a.out/(name+'.jsonl'))[-1]
+        return not any(not s['terminated'] and s['tokens'] < cap for s in last['samples'])
+
     def status(stage, **other):
         dump(a.out / 'progress.json', dict(stage=stage, time=time.time(), remaining=a.deadline-time.time(), **other))
 
@@ -194,7 +202,7 @@ def main():
         eos = model.generation_config.eos_token_id
         eos = eos if isinstance(eos, list) else [eos]
         name = '_'.join([stage, label, mode, decoder])
-        if a.resume_confirmation and results.get(name, {}).get('complete'):
+        if a.resume_confirmation and cell_finished(name):
             return results[name]
         rs = []
         output = a.out / (name + '.jsonl')
@@ -282,7 +290,7 @@ def main():
             if cfg not in configurations: configurations.append(cfg)
         for label in ['raw', 'warm']:
             if stop(): break
-            if all(results.get('_'.join(['confirm', label, c['prompt'], c['decoder']]), {}).get('complete')
+            if all(cell_finished('_'.join(['confirm', label, c['prompt'], c['decoder']]))
                    for c in configurations):
                 continue
             model = load_model(label)
@@ -291,7 +299,7 @@ def main():
                 evaluate(model, label, 'confirm', cfg, confirm)
             del model; gc.collect(); torch.cuda.empty_cache()
         expected = 2*len(configurations)
-        completed = [s for s in results.values() if s['stage']=='confirm' and s['complete']]
+        completed = [s for name, s in results.items() if s['stage']=='confirm' and cell_finished(name)]
         complete = len(completed)==expected
     else: complete = False
     if a.resume_confirmation:
