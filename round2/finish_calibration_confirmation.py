@@ -27,8 +27,8 @@ def finish(status, **extra):
 
 
 def main():
-    assert (ROOT/'GPU_COMPLETE').exists(), 'Original main matrix and evaluation must finish first'
-    assert (OUT/'resumed.json').exists(), 'Original diagnostic must have released its pause'
+    if not (ROOT/'GPU_COMPLETE').exists() or not (OUT/'resumed.json').exists():
+        finish('skipped_main_not_complete_or_not_resumed'); return
     completed = json.loads((OUT/'completed.json').read_text())
     if completed['complete']:
         finish('already_complete'); return
