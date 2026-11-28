@@ -157,7 +157,9 @@ compare_all() {  # paired comparison of every evaluated method (needs at least t
         --out "$EVAL_ROOT/compare${TAG}_s${SEED}.json" --files "${files[@]}" > /dev/null) \
         && echo "comparison: $EVAL_ROOT/compare${TAG}_s${SEED}.json (${#files[@]} methods)"
 }
-wandb_ready() { [ -n "${WANDB_API_KEY:-}" ] || grep -qs "api.wandb.ai" "$HOME/.netrc"; }
+wandb_ready() {  # the netrc host differs between wandb versions, so ask wandb itself
+    [ -n "${WANDB_API_KEY:-}" ] || python3 -c 'import sys, wandb; sys.exit(0 if wandb.Api(timeout=15).api_key else 1)' 2>/dev/null
+}
 
 # 1. initial model on the validation set (accuracy and diversity at temperature 1)
 stage probe evaluate initial SPLIT=val SAMPLES=16

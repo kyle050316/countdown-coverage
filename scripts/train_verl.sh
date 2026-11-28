@@ -190,8 +190,20 @@ fi
     printf '%s\n' "${OVERRIDES[@]}" "$@"
 } >> "$RUN_DIR/launch.txt"
 
+# Logged in to W&B? Ask wandb itself: `wandb login` writes ~/.netrc, but the host it uses changes
+# between versions (api.wandb.ai, or api.forge.coreweave.com in wandb 0.31).
+wandb_logged_in() {
+    [ -n "${WANDB_API_KEY:-}" ] || python3 - <<'PY' 2>/dev/null
+import sys
+try:
+    import wandb
+    sys.exit(0 if wandb.Api(timeout=15).api_key else 1)
+except Exception:
+    sys.exit(1)
+PY
+}
 if [ -z "${WANDB_MODE:-}" ]; then  # online when this machine is logged in to W&B
-    if [ -n "${WANDB_API_KEY:-}" ] || grep -qs "api.wandb.ai" "$HOME/.netrc"; then  # `wandb login` writes ~/.netrc
+    if wandb_logged_in; then
         WANDB_MODE=online
     else
         WANDB_MODE=offline
