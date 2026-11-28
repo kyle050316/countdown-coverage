@@ -33,6 +33,19 @@ case "$STORE" in
        echo "         into $SYNC/*.tgz; download them with scripts/colab_sync.sh (restore: scripts/colab_restore.sh)." ;;
 esac
 [[ "$STORE" != *" "* ]] || { echo "STORE must not contain spaces"; exit 2; }
+DRIVE_STORE=${DRIVE_STORE:-/content/drive/MyDrive/countdown_coverage}
+if [[ "$STORE" != /content/drive/* ]]; then
+    # New VM after a reset: bring back the Drive mirror (incl. the latest complete checkpoints).
+    if [ ! -e "$STORE/logs/ledger.jsonl" ] && [ -e "$DRIVE_STORE/logs/ledger.jsonl" ]; then
+        STORE=$STORE DRIVE_STORE=$DRIVE_STORE bash "$REPO/scripts/drive_mirror.sh" restore
+    fi
+    # Mirror STORE to Drive in the background; it starts copying as soon as Drive gets mounted.
+    if ! pgrep -f "drive_mirror.sh loop" >/dev/null; then
+        mkdir -p "$STORE/logs"
+        STORE=$STORE DRIVE_STORE=$DRIVE_STORE setsid nohup bash "$REPO/scripts/drive_mirror.sh" loop \
+            >> "$STORE/logs/drive_mirror.log" 2>&1 < /dev/null &
+    fi
+fi
 mkdir -p "$STORE/runs_verl" "$STORE/eval_verl" "$STORE/logs" "$SYNC"
 export RUN_ROOT=$STORE/runs_verl EVAL_ROOT=$STORE/eval_verl NGPUS=1 TP=1 MODEL ALGO
 export WANDB_PROJECT=${WANDB_PROJECT:-countdown_coverage}
@@ -182,4 +195,5 @@ if [ "${#FILES[@]}" -ge 2 ]; then
 fi
 touch "$STORE/logs/final.done"
 export_stage final
+[[ "$STORE" == /content/drive/* ]] || STORE=$STORE DRIVE_STORE=$DRIVE_STORE bash "$REPO/scripts/drive_mirror.sh" once
 echo "pipeline finished; used $(used_hours) h"
