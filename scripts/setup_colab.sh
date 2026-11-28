@@ -4,25 +4,35 @@
 # 2.8.1 wheel), without SGLang/Megatron, then runs scripts/setup_verl.sh --models.
 #
 #   bash scripts/setup_colab.sh        # ~15-25 min; writes /content/.countdown_setup_done
+#
+# Colab's own Python (3.13, torch 2.14, transformers 5) does not fit verl v0.6.1 (numpy<2,
+# vLLM 0.11/torch 2.8), so everything goes into a separate Python 3.12 venv made by uv.
+# Later shells must `source $VENV/bin/activate` (colab_pipeline.sh does).
 set -Eeuo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 MARK=${SETUP_MARK:-/content/.countdown_setup_done}
+VENV=${VENV:-/content/venv312}
 [ ! -f "$MARK" ] || { echo "setup already done on this VM ($MARK)"; exit 0; }
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+[ -x "$VENV/bin/python" ] || uv venv --seed -p 3.12 "$VENV"
+# shellcheck disable=SC1091
+source "$VENV/bin/activate"
 python3 --version
+PIP=(uv pip install -q)
 
-pip install -q "vllm==0.11.0"
-pip install -q "transformers[hf_xet]==4.56.1" "peft==0.17.1" accelerate datasets hf-transfer \
+"${PIP[@]}" "vllm==0.11.0"
+"${PIP[@]}" "transformers[hf_xet]==4.56.1" "peft==0.17.1" accelerate datasets hf-transfer \
     "numpy<2.0.0" "pyarrow>=15.0.0" pandas "tensordict==0.10.0" torchdata "ray[default]==2.49.2" \
-    codetiming "hydra-core==1.3.2" pylatexenc wandb dill pybind11 liger-kernel tensorboard
-pip install -q "nvidia-ml-py>=12.560.30" "fastapi[standard]>=0.115.0" "optree>=0.13.0" "pydantic>=2.9" "grpcio>=1.62.1"
+    codetiming "hydra-core==1.3.2" pylatexenc wandb dill pybind11 liger-kernel tensorboard \
+    huggingface_hub safetensors
+"${PIP[@]}" "nvidia-ml-py>=12.560.30" "fastapi[standard]>=0.115.0" "optree>=0.13.0" "pydantic>=2.9" "grpcio>=1.62.1"
 
 PY=$(python3 -c 'import sys; print(f"cp{sys.version_info.major}{sys.version_info.minor}")')
 ABI=$(python3 -c 'import torch; print("TRUE" if torch._C._GLIBCXX_USE_CXX11_ABI else "FALSE")')
 WHEEL=flash_attn-2.8.1+cu12torch2.8cxx11abi${ABI}-${PY}-${PY}-linux_x86_64.whl
 TMP=$(mktemp -d)
 wget -nv -P "$TMP" "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.1/$WHEEL"
-pip install -q "$TMP/$WHEEL"
+"${PIP[@]}" "$TMP/$WHEEL"
 rm -rf "$TMP"
 
 python3 - <<'EOF'

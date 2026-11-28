@@ -32,6 +32,8 @@ DECISIONS=$STORE/decisions.json
 LEDGER=$STORE/logs/ledger.jsonl
 
 bash "$REPO/scripts/setup_colab.sh"          # no-op if this VM is already set up
+# shellcheck disable=SC1091
+source "${VENV:-/content/venv312}/bin/activate"
 cp -f "$REPO/environment-verl-lock.txt" "$STORE/logs/" 2>/dev/null || true
 
 MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)

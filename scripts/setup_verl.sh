@@ -20,7 +20,11 @@ actual=$(git -C "$VERL_DIR" rev-parse HEAD)
 [ "$actual" = "$VERL_COMMIT" ] || { echo "verl checkout is $actual, expected $VERL_COMMIT"; exit 1; }
 [ -z "$(git -C "$VERL_DIR" status --porcelain)" ] || { echo "verl checkout has local modifications"; exit 1; }
 # The image already provides torch/vLLM/flash-attn; install verl itself only.
-python3 -m pip install --no-deps -e "$VERL_DIR"
+if command -v uv >/dev/null && [ -n "${VIRTUAL_ENV:-}" ]; then
+    uv pip install -q --no-deps -e "$VERL_DIR"
+else
+    python3 -m pip install --no-deps -e "$VERL_DIR"
+fi
 
 cd "$REPO"
 python3 -m verl_ext.make_parquet --data data --out data_verl
@@ -43,5 +47,9 @@ for p in ('verl', 'torch', 'vllm', 'transformers', 'peft', 'ray', 'hydra-core', 
     except md.PackageNotFoundError:
         print(f'{p}: not installed')
 EOF
-python3 -m pip freeze > "$REPO/environment-verl-lock.txt"
+if command -v uv >/dev/null && [ -n "${VIRTUAL_ENV:-}" ]; then
+    uv pip freeze > "$REPO/environment-verl-lock.txt"
+else
+    python3 -m pip freeze > "$REPO/environment-verl-lock.txt"
+fi
 echo "verl $VERL_TAG ($VERL_COMMIT) ready; environment recorded in environment-verl-lock.txt"
