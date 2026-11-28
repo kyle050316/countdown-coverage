@@ -2,7 +2,16 @@
 # One training run = verl v0.6.1's OFFICIAL Qwen2.5-3B LoRA GRPO script, run unmodified,
 # followed by the overrides listed below (Hydra keeps the LAST value given for a key).
 #
-#   bash scripts/train_verl.sh <binary|coverage|passk2|invfreq> <seed> [extra hydra overrides]
+#   bash scripts/train_verl.sh <method> <seed> [extra hydra overrides]
+#
+# Methods (all use the same official config; only the reward, or for `entropy` the official
+# entropy_coeff knob, changes):
+#   binary    GRPO baseline, reward 1 if correct else 0
+#   entropy   binary reward + entropy bonus actor.entropy_coeff=ENTROPY_COEFF [0.001, the value
+#             in verl's examples/tuning/*/qwen2-*_grpo-lora_* scripts]
+#   coverage  poster "Frequency-based reward" (corrected pairwise coverage)
+#   adaptive  poster "Adaptive balance reward"; needs QMIN (verl_ext/calibrate_qmin.py on binary)
+#   passk2, invfreq   optional ablations
 #
 # Environment knobs [default]:
 #   ALGO         [grpo]  official GRPO as in the script: advantage / group std, token-mean loss,
@@ -14,13 +23,23 @@
 #   MICRO        [official: 40] per-GPU micro batch; lower on OOM (same update, more accumulation)
 #   ROLLOUT_N    [official: 5]  group size B (>= 3 for coverage/passk2)
 #   ALPHA        [1]     collision weight; only meaningful for coverage
+#   QMIN         []      accuracy target for adaptive (required for adaptive)
+#   FORMAT_SCORE [0]     0.1 gives TinyZero's 0 / 0.1 / 1.0 tiers instead of plain 0/1
 #   RUN_SUFFIX   []      appended to the run name, e.g. _profile
 set -Eeuo pipefail
-METHOD=${1:?usage: train_verl.sh <binary|coverage|passk2|invfreq> <seed> [hydra overrides]}
+METHOD=${1:?usage: train_verl.sh <binary|entropy|coverage|adaptive|passk2|invfreq> <seed> [hydra overrides]}
 SEED=${2:?usage: train_verl.sh <method> <seed>}
 shift 2
-case "$METHOD" in binary|coverage|passk2|invfreq) ;; *) echo "unknown method: $METHOD"; exit 2 ;; esac
+case "$METHOD" in
+    binary|entropy) REWARD=binary_reward ;;
+    coverage|adaptive|passk2|invfreq) REWARD=${METHOD}_reward ;;
+    *) echo "unknown method: $METHOD"; exit 2 ;;
+esac
 [[ "$SEED" =~ ^[0-9]+$ ]] || { echo "seed must be a non-negative integer"; exit 2; }
+if [ "$METHOD" = adaptive ]; then
+    [[ "${QMIN:-}" =~ ^[0-9]*\.?[0-9]+$ ]] \
+        || { echo "adaptive needs QMIN, e.g. from python3 -m verl_ext.calibrate_qmin <binary run>/reward_log.jsonl"; exit 2; }
+fi
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 VERL_DIR=${VERL_DIR:-$REPO/third_party/verl}
@@ -59,7 +78,7 @@ OVERRIDES=(
     # the algorithmic change: the reward, computed by verl's whole-batch reward manager
     reward_model.reward_manager=batch
     custom_reward_function.path=$REPO/verl_ext/countdown_reward.py
-    custom_reward_function.name=${METHOD}_reward
+    custom_reward_function.name=$REWARD
     # ALGO=grpo keeps the official GRPO settings untouched; ALGO=drgrpo is appended below
     # replicate seed: shuffled problem order, identical for every method that uses this seed
     data.shuffle=True
@@ -83,6 +102,9 @@ if [ "$ALGO" = drgrpo ]; then  # Dr. GRPO exactly as documented in verl docs/alg
                 "algorithm.norm_adv_by_std_in_grpo=False")
 fi
 [ "$ALPHA" = 1 ] || OVERRIDES+=("+custom_reward_function.reward_kwargs.alpha=$ALPHA")
+[ "${FORMAT_SCORE:-0}" = 0 ] || OVERRIDES+=("+custom_reward_function.reward_kwargs.format_score=$FORMAT_SCORE")
+[ "$METHOD" != adaptive ] || OVERRIDES+=("+custom_reward_function.reward_kwargs.qmin=$QMIN")
+[ "$METHOD" != entropy ] || OVERRIDES+=("actor_rollout_ref.actor.entropy_coeff=${ENTROPY_COEFF:-0.001}")
 if [ -n "${MICRO:-}" ]; then
     OVERRIDES+=("actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=$MICRO"
                 "actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=$MICRO"
@@ -105,7 +127,7 @@ mkdir -p "$RUN_DIR"
     echo "repo_commit=$(git -C "$REPO" rev-parse HEAD)"
     echo "repo_uncommitted_files=$(git -C "$REPO" status --porcelain | wc -l)"
     echo "verl_commit=$VERL_COMMIT"
-    echo "algo=$ALGO"
+    echo "algo=$ALGO method=$METHOD reward=$REWARD"
     echo "official_script=$OFFICIAL"
     echo "--- overrides appended after the official arguments ---"
     printf '%s\n' "${OVERRIDES[@]}" "$@"

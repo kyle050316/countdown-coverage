@@ -9,8 +9,9 @@ import unittest
 from collections import Counter
 
 from core import group_statistics, metrics
-from verl_ext.countdown_reward import (binary_reward, correctness_terms, coverage_reward,
-                                       invfreq_reward, passk2_reward, score_batch)
+from verl_ext import countdown_reward as cr
+from verl_ext.countdown_reward import (adaptive_reward, binary_reward, correctness_terms, coverage_reward,
+                                       frequency_reward, invfreq_reward, passk2_reward, update_lambda)
 from verl_ext.task import build_messages, extract_answer, judge
 
 NUMS, TARGET = [1, 2, 3, 4], 24
@@ -55,32 +56,34 @@ class TaskTests(unittest.TestCase):
 
 
 class RewardTests(unittest.TestCase):
-    def test_binary_matches_tinyzero_tiers(self):
+    def test_binary_is_zero_one_and_optional_tinyzero_tiers(self):
         scores = [r['score'] for r in call(binary_reward, [A, WRONG, NOTAG], ['p', 'p', 'p'])]
+        self.assertEqual(scores, [1., 0., 0.])
+        scores = [r['score'] for r in call(binary_reward, [A, WRONG, NOTAG], ['p', 'p', 'p'], format_score=.1)]
         for actual, expected in zip(scores, [1., .1, 0.]):
             self.assertAlmostEqual(actual, expected)
 
     def test_coverage_equals_binary_without_collisions(self):
         texts = [A, C, D, WRONG, NOTAG]
-        for fn in (coverage_reward, passk2_reward, invfreq_reward):
-            if fn is passk2_reward:
-                continue  # passk2 merges all correct answers, so three correct ones collide
+        self.assertIs(frequency_reward, coverage_reward)
+        for fn in (coverage_reward, invfreq_reward):  # passk2 merges all correct answers
             self.assertEqual([r['score'] for r in call(fn, texts, ['p'] * 5)],
                              [r['score'] for r in call(binary_reward, texts, ['p'] * 5)])
 
     def test_collision_values(self):
         # B=5: a, a, b, wrong, no tag. kappa=(B-1)/(B-2)=4/3, l_a=1/4.
         out = call(coverage_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5)
-        self.assertAlmostEqual(out[0]['score'], .1 + .9 * (1 - 4 / 3 * 1 / 4))
-        self.assertAlmostEqual(out[2]['score'], 1.)
+        self.assertEqual([round(r['score'], 12) for r in out], [round(2 / 3, 12)] * 2 + [1., 0., 0.])
         self.assertAlmostEqual(out[0]['collision'], .25)
         self.assertEqual(out[0]['group_unique'], 2.)
         half = call(coverage_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5, alpha=.5)
-        self.assertAlmostEqual(half[0]['score'], .1 + .9 * (1 - .5 * 4 / 3 * 1 / 4))
+        self.assertAlmostEqual(half[0]['score'], 1 - .5 * 4 / 3 * 1 / 4)
+        tiers = call(coverage_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5, format_score=.1)
+        self.assertAlmostEqual(tiers[0]['score'], .1 + .9 * 2 / 3)
         inv = call(invfreq_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5)
-        self.assertAlmostEqual(inv[0]['score'], .1 + .9 * .5)
+        self.assertAlmostEqual(inv[0]['score'], .5)
         pk = call(passk2_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5)
-        self.assertAlmostEqual(pk[2]['score'], .1 + .9 * (1 - 4 / 3 * 2 / 4))
+        self.assertAlmostEqual(pk[2]['score'], 1 - 4 / 3 * 2 / 4)
 
     def test_groups_recovered_after_reordering(self):
         texts = [A, B_, C, WRONG, NOTAG, D, D, D, WRONG, A]
@@ -94,7 +97,7 @@ class RewardTests(unittest.TestCase):
 
     def test_validation_and_guards(self):
         out = call(coverage_reward, [A, WRONG, NOTAG], ['p', 'q', 'r'])  # val_kwargs.n=1
-        self.assertEqual([r['score'] for r in out], [1., .1, 0.])
+        self.assertEqual([r['score'] for r in out], [1., 0., 0.])
         with self.assertRaises(ValueError):
             call(coverage_reward, [A, B_], ['p', 'p'])
         with self.assertRaises(ValueError):
@@ -104,6 +107,48 @@ class RewardTests(unittest.TestCase):
                           ground_truths=[{'numbers': NUMS, 'target': TARGET}])
         keys = {frozenset(r) for r in call(coverage_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5)}
         self.assertEqual(keys, {frozenset({'score', 'acc', 'fmt', 'collision', 'group_unique'})})
+
+    def test_adaptive_balance_scores_and_lambda_feedback(self):
+        cr.reset_adaptive()
+        out = call(adaptive_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5, qmin=.5)
+        self.assertEqual([r['score'] for r in out], [1., 1., 2., 0., 0.])  # repeated lambda, unique lambda+1
+        self.assertEqual({r['lambda'] for r in out}, {1.})
+        # q = 3/5 above qmin=0.5: lambda = 1 + 0.05 * (0.5 - 0.6) / 0.5
+        self.assertAlmostEqual(cr._ADAPTIVE['lambda'], .99)
+        self.assertAlmostEqual(cr._ADAPTIVE['ema'], .6)
+        out = call(adaptive_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5, qmin=.5)
+        self.assertAlmostEqual(out[2]['score'], 1.99)
+        val = call(adaptive_reward, [A, WRONG, NOTAG], ['p', 'q', 'r'], qmin=.5)  # validation: accuracy only
+        self.assertEqual([r['score'] for r in val], [1., 0., 0.])
+        self.assertEqual(cr._ADAPTIVE['updates'], 2)
+        cr.reset_adaptive()
+        call(adaptive_reward, [WRONG] * 5, ['p'] * 5, qmin=.5)  # q = 0 below target -> lambda up
+        self.assertAlmostEqual(cr._ADAPTIVE['lambda'], 1.05)
+        lam, ema = 4.99, 0.
+        for _ in range(20):
+            lam, ema = update_lambda(lam, ema, 0., .5)
+        self.assertEqual(lam, 5.)
+        with self.assertRaises(ValueError):
+            call(adaptive_reward, [A] * 5, ['p'] * 5)  # training batch without qmin
+        cr.reset_adaptive()
+
+    def test_adaptive_matches_round2_singleton_when_target_n_equals_B(self):
+        # round2/rewards.py: lambda*c + C(n - count, t-1) / C(n-1, t-1); with t = n this is 1{count = 1}.
+        sig = ['a', 'a', 'b', None, 'c']
+        B, lam = len(sig), 1.7
+        counts = Counter(s for s in sig if s)
+        round2 = [lam * float(s is not None) + (math.comb(B - counts[s], B - 1) / math.comb(B - 1, B - 1)
+                  if s is not None and B - counts[s] >= B - 1 else 0.) for s in sig]
+        self.assertEqual(correctness_terms(sig, 'adaptive', lam=lam), round2)
+
+    def test_calibrate_qmin(self):
+        from verl_ext.calibrate_qmin import calibrate
+        records = [{'kind': 'train', 'q': .2}] * 5 + [{'kind': 'val', 'q': .9}] + [{'kind': 'train', 'q': .6}] * 50
+        out = calibrate(records)
+        self.assertAlmostEqual(out['q_ref'], .6)
+        self.assertAlmostEqual(out['q_min'], .58)
+        with self.assertRaises(ValueError):
+            calibrate(records[:10])
 
     def test_proportional_to_original_coverage_advantage(self):
         for sig in [['a'] * 6 + ['b'] * 2, ['a', 'a', None, 'b', 'c'], ['a'] * 4 + [None] * 3]:
@@ -143,15 +188,19 @@ class UnbiasedUnderDrGRPO(unittest.TestCase):
                     expected[k] += prob * (value - mean) * ((y == k) - self.p[k]) / B
         return expected
 
-    def check(self, fn, J, B, **kw):
-        F = lambda p: .1 * (1 - p[4]) + .9 * J(p)
+    def check(self, fn, J, B, format_score=.1, **kw):
+        F = lambda p: format_score * (1 - p[4]) + (1 - format_score) * J(p)
         target = [(B - 1) / B * x for x in self.gradient(F)]
-        actual = self.estimate(fn, B, **kw)
+        actual = self.estimate(fn, B, format_score=format_score, **kw)
         self.assertLess(max(abs(a - t) for a, t in zip(actual, target)), 1e-8)
 
     def test_binary(self):
         for B in (3, 5):
             self.check(binary_reward, lambda p: p[0] + p[1] + p[2], B)
+
+    def test_default_zero_one_reward(self):
+        self.check(binary_reward, lambda p: p[0] + p[1] + p[2], 5, format_score=0.)
+        self.check(coverage_reward, lambda p: sum(p[:3]) - sum(x * x for x in p[:3]) / 2, 5, format_score=0.)
 
     def test_coverage(self):
         for B, alpha in ((3, 1.), (4, 1.), (5, 1.), (6, 1.), (5, .5)):
@@ -173,7 +222,7 @@ class UnbiasedUnderDrGRPO(unittest.TestCase):
         # ...but its score-function gradient is not the gradient of D_B / B.
         F = lambda p: .1 * (1 - p[4]) + .9 * sum(1 - (1 - x) ** B for x in p[:3]) / B
         target = [(B - 1) / B * x for x in self.gradient(F)]
-        actual = self.estimate(invfreq_reward, B)
+        actual = self.estimate(invfreq_reward, B, format_score=.1)
         self.assertGreater(max(abs(a - t) for a, t in zip(actual, target)), 1e-3)
 
 
