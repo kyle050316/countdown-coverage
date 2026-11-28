@@ -118,6 +118,26 @@ export_stage() {  # export_stage NAME RELPATH...: pack a finished stage (without
     for p in logs decisions.json eval_verl/wandb eval_verl/compare_s${SEED}.json; do [ -e "$STORE/$p" ] && paths+=("$p"); done
     tar -czf "$SYNC/state.tgz.part" -C "$STORE" "${paths[@]}" && mv "$SYNC/state.tgz.part" "$SYNC/state.tgz"
 }
+train_with_retry() {  # train_with_retry METHOD [ENV...]: on CUDA OOM, halve MICRO and resume
+    local m=$1; shift
+    local micro=$MICRO attempt log
+    log=$RUN_ROOT/${MODEL}_${ALGO}_${m}_s${SEED}/train.log
+    for attempt in 1 2 3; do
+        if env RESUME=1 MICRO="$micro" TOTAL_STEPS="$STEPS" "$@" \
+            bash "$REPO/scripts/train_verl.sh" "$m" "$SEED" "${GPU_ARGS[@]}"; then
+            return 0
+        fi
+        if [ "$micro" -gt 2 ] && grep -q -E "CUDA out of memory|OutOfMemoryError" "$log" 2>/dev/null; then
+            micro=$((micro / 2))
+            echo "[oom] $m attempt $attempt ran out of memory; resuming from the latest checkpoint with MICRO=$micro"
+            ray stop --force >/dev/null 2>&1 || true
+            sleep 20
+        else
+            return 1
+        fi
+    done
+    return 1
+}
 wandb_ready() { [ -n "${WANDB_API_KEY:-}" ] || grep -qs "api.wandb.ai" "$HOME/.netrc"; }
 
 # 1. initial model on the validation set (accuracy and diversity at temperature 1)
@@ -173,8 +193,7 @@ for m in $METHODS; do
             "$STEPS" "${DONE_STEP:-0}" "$T")
         budget_ok "$NEED" || { echo "budget: $(used_hours) h used, $NEED h needed for $NAME; stopping"; exit 0; }
     fi
-    stage "train_$m" env RESUME=1 TOTAL_STEPS="$STEPS" "${EXTRA[@]}" \
-        bash "$REPO/scripts/train_verl.sh" "$m" "$SEED" "${GPU_ARGS[@]}"
+    stage "train_$m" train_with_retry "$m" "${EXTRA[@]}"
     export_stage "train_$m" "runs_verl/$NAME"
     stage "eval_$m" evaluate "$NAME"
     export_stage "eval_$m" "eval_verl/${NAME}_test_n64.jsonl" "eval_verl/${NAME}_test_n64.jsonl.summary.json"
