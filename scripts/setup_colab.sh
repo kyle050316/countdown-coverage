@@ -20,12 +20,13 @@ source "$VENV/bin/activate"
 python3 --version
 PIP=(uv pip install -q)
 
-"${PIP[@]}" "vllm==0.11.0"
-"${PIP[@]}" "transformers[hf_xet]==4.56.1" "peft==0.17.1" accelerate datasets hf-transfer \
+# ONE resolution for everything: separate installs let a later numpy<2 downgrade break packages
+# (e.g. scipy) that an earlier install had pulled in for numpy 2.
+"${PIP[@]}" "vllm==0.11.0" "transformers[hf_xet]==4.56.1" "peft==0.17.1" accelerate datasets hf-transfer \
     "numpy<2.0.0" "pyarrow>=15.0.0" pandas "tensordict==0.10.0" torchdata "ray[default]==2.49.2" \
     codetiming "hydra-core==1.3.2" pylatexenc wandb dill pybind11 liger-kernel tensorboard \
-    huggingface_hub safetensors
-"${PIP[@]}" "nvidia-ml-py>=12.560.30" "fastapi[standard]>=0.115.0" "optree>=0.13.0" "pydantic>=2.9" "grpcio>=1.62.1"
+    huggingface_hub safetensors \
+    "nvidia-ml-py>=12.560.30" "fastapi[standard]>=0.115.0" "optree>=0.13.0" "pydantic>=2.9" "grpcio>=1.62.1"
 
 PY=$(python3 -c 'import sys; print(f"cp{sys.version_info.major}{sys.version_info.minor}")')
 ABI=$(python3 -c 'import torch; print("TRUE" if torch._C._GLIBCXX_USE_CXX11_ABI else "FALSE")')
@@ -35,8 +36,12 @@ wget -nv -P "$TMP" "https://github.com/Dao-AILab/flash-attention/releases/downlo
 "${PIP[@]}" "$TMP/$WHEEL"
 rm -rf "$TMP"
 
+uv pip check || { echo "dependency conflict in $VENV"; exit 1; }
+
 python3 - <<'EOF'
-import torch, vllm, flash_attn, transformers, peft, ray, tensordict
+import numpy, scipy.sparse, torch, vllm, flash_attn, transformers, peft, ray, tensordict
+import transformers.modeling_utils, peft.tuners.lora  # the modules verl actually imports
+print('numpy', numpy.__version__, 'scipy', scipy.__version__)
 print('torch', torch.__version__, 'cuda', torch.version.cuda, 'gpu', torch.cuda.get_device_name(0))
 print('vllm', vllm.__version__, 'flash_attn', flash_attn.__version__, 'transformers', transformers.__version__,
       'peft', peft.__version__, 'ray', ray.__version__, 'tensordict', tensordict.__version__)
