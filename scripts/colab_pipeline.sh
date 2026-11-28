@@ -9,6 +9,9 @@
 #
 # Order (priority): probe -> 20-step profile -> binary -> coverage -> adaptive -> entropy,
 # each followed by its held-out evaluation; then the initial model's evaluation and analysis.
+# Without Drive, set STORE to a VM path (e.g. /content/countdown_store): every finished stage is
+# then packed into SYNC (/content/sync/<stage>.tgz, plus state.tgz) for scripts/colab_sync.sh, and
+# scripts/colab_restore.sh puts the downloaded packs back onto a new VM before rerunning.
 # Knobs: STORE  SEED [0]  METHODS  BUDGET_HOURS [36]  TRAIN_HOURS [28]  REQUIRE_WANDB [1]
 #        WANDB_WAIT_MIN [120]  VAL_EVERY [25]  MAX_STEPS [400]
 set -Eeuo pipefail
@@ -23,9 +26,14 @@ MODEL=${MODEL:-qwen25_3b}
 ALGO=${ALGO:-grpo}
 cd "$REPO"
 
-[ -d /content/drive/MyDrive ] || { echo "Google Drive is not mounted; run: colab drivemount -s <session>"; exit 3; }
+SYNC=${SYNC:-/content/sync}
+case "$STORE" in
+    /content/drive/*) [ -d /content/drive/MyDrive ] || { echo "Google Drive is not mounted; run: colab drivemount -s <session>"; exit 3; } ;;
+    *) echo "WARNING: STORE=$STORE is on the VM disk and is lost with the VM. Finished stages are packed"
+       echo "         into $SYNC/*.tgz; download them with scripts/colab_sync.sh (restore: scripts/colab_restore.sh)." ;;
+esac
 [[ "$STORE" != *" "* ]] || { echo "STORE must not contain spaces"; exit 2; }
-mkdir -p "$STORE/runs_verl" "$STORE/eval_verl" "$STORE/logs"
+mkdir -p "$STORE/runs_verl" "$STORE/eval_verl" "$STORE/logs" "$SYNC"
 export RUN_ROOT=$STORE/runs_verl EVAL_ROOT=$STORE/eval_verl NGPUS=1 TP=1 MODEL ALGO
 export WANDB_PROJECT=${WANDB_PROJECT:-countdown_coverage}
 DECISIONS=$STORE/decisions.json
@@ -86,14 +94,27 @@ evaluate() {  # evaluate TARGET [ENV...]: skip when the output already exists on
     if [ -f "$EVAL_ROOT/${name}_${split}_n${n}.jsonl" ]; then echo "evaluation exists: ${name}_${split}_n${n}"; return 0; fi
     env "$@" bash "$REPO/scripts/eval_verl.sh" "$target"
 }
+export_stage() {  # export_stage NAME RELPATH...: pack a finished stage (without checkpoints) for download
+    local name=$1; shift
+    local paths=() p
+    for p in "$@"; do [ -e "$STORE/$p" ] && paths+=("$p"); done
+    if [ ! -f "$SYNC/$name.tgz" ] && [ "${#paths[@]}" -gt 0 ]; then
+        tar -czf "$SYNC/$name.tgz.part" -C "$STORE" --exclude=checkpoints "${paths[@]}" && mv "$SYNC/$name.tgz.part" "$SYNC/$name.tgz"
+    fi
+    paths=()
+    for p in logs decisions.json eval_verl/wandb eval_verl/compare_s${SEED}.json; do [ -e "$STORE/$p" ] && paths+=("$p"); done
+    tar -czf "$SYNC/state.tgz.part" -C "$STORE" "${paths[@]}" && mv "$SYNC/state.tgz.part" "$SYNC/state.tgz"
+}
 wandb_ready() { [ -n "${WANDB_API_KEY:-}" ] || grep -qs "api.wandb.ai" "$HOME/.netrc"; }
 
 # 1. initial model on the validation set (accuracy and diversity at temperature 1)
 stage probe evaluate initial SPLIT=val SAMPLES=16
+export_stage probe eval_verl/${MODEL}_initial_val_n16.jsonl eval_verl/${MODEL}_initial_val_n16.jsonl.summary.json
 
 # 2. 20-step profile (discarded), then the step count, declared once for every method and seed
 stage profile env RESUME=1 TOTAL_STEPS=20 SAVE_FREQ=-1 RUN_SUFFIX=_profile VAL_EVERY=1000 \
     bash "$REPO/scripts/train_verl.sh" coverage "$SEED" "${GPU_ARGS[@]}"
+export_stage profile runs_verl/${MODEL}_${ALGO}_coverage_s${SEED}_profile
 if [ -z "$(decision steps)" ]; then
     T=$(python3 - "$RUN_ROOT/${MODEL}_${ALGO}_coverage_s${SEED}_profile/train.log" <<'EOF'
 import re, statistics, sys
@@ -141,11 +162,14 @@ for m in $METHODS; do
     fi
     stage "train_$m" env RESUME=1 TOTAL_STEPS="$STEPS" "${EXTRA[@]}" \
         bash "$REPO/scripts/train_verl.sh" "$m" "$SEED" "${GPU_ARGS[@]}"
+    export_stage "train_$m" "runs_verl/$NAME"
     stage "eval_$m" evaluate "$NAME"
+    export_stage "eval_$m" "eval_verl/${NAME}_test_n64.jsonl" "eval_verl/${NAME}_test_n64.jsonl.summary.json"
 done
 
 # 4. initial model on the test set, then the paired comparison (reference: binary)
 stage eval_initial evaluate initial
+export_stage eval_initial eval_verl/${MODEL}_initial_test_n64.jsonl eval_verl/${MODEL}_initial_test_n64.jsonl.summary.json
 FILES=()
 for m in $METHODS; do
     f=$EVAL_ROOT/${MODEL}_${ALGO}_${m}_s${SEED}_test_n64.jsonl
@@ -156,4 +180,6 @@ if [ "${#FILES[@]}" -ge 2 ]; then
         --out "$EVAL_ROOT/compare_s${SEED}.json" --files "${FILES[@]}" > /dev/null
     echo "comparison: $EVAL_ROOT/compare_s${SEED}.json"
 fi
+touch "$STORE/logs/final.done"
+export_stage final
 echo "pipeline finished; used $(used_hours) h"

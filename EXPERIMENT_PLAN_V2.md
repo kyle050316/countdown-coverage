@@ -249,6 +249,7 @@ Colab 没有 docker，VM 会话也有时长上限，因此用 `scripts/colab_pip
   2. 在 VM 上执行 `wandb login`。
 
   流水线会先跑探测和 20 步试跑；正式训练前如果 W&B 还没登录，会最多等待 120 分钟。
+- **没有 Drive 时。** 把 `STORE` 设为 VM 本地路径（如 `/content/countdown_store`），并设 `REQUIRE_WANDB=0`。每完成一个阶段，结果（不含 checkpoint）会打包到 `/content/sync/<阶段>.tgz`；在本机运行 `scripts/colab_sync.sh`，会定时下载这些包并写出 `status.txt`。VM 被回收后，在新会话里先运行 `scripts/colab_restore.sh` 把这些结果传回去，再重新运行流水线。正在进行的那个 run 会从头开始，因为它的 checkpoint 在旧 VM 的磁盘上。W&B 离线日志保存在各个 run 目录的 `wandb/` 下，之后可以用 `wandb sync` 补传。
 - **预算。** 默认 `BUDGET_HOURS=36`。开始每个正式 run 之前，会用"已用时间 + 预计用时"检查是否超预算，超出就停止，不会开始新的 run。
 
 **W&B 中的指标**（project `countdown_coverage`；每个 run 的每次尝试是一个 W&B run，按 run 名称分组）：
