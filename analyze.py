@@ -12,6 +12,20 @@ def read(path):
     return [json.loads(s) for s in Path(path).read_text().splitlines() if s]
 
 
+def add_class_normalized(groups, ids, classes):
+    """Per-problem coverage relative to what the fixed enumerator says is attainable.
+
+    coverN = D_N / min(K, N): expected fraction of the attainable distinct classes in N draws.
+    found_frac = unique / K: fraction of all enumerated classes seen among the M samples.
+    """
+    for g in groups:
+        for i in ids:
+            m, K = g[i]['metrics'], classes[i]
+            for N in (16, 32):
+                if f'D{N}' in m: m[f'cover{N}'] = m[f'D{N}']/min(K, N)
+            if 'unique' in m: m['found_frac'] = m['unique']/K
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('mode', choices=['enumerate','compare'])
@@ -36,16 +50,24 @@ def main():
     classes = {r['id']:r['K'] for r in read(args.classes)} if args.classes else None
     if classes: assert set(ids)<=set(classes)
     subsets = {'full':ids}
-    if classes: subsets['K>=2']=[i for i in ids if classes[i]>=2]
+    if classes:
+        add_class_normalized(groups, ids, classes)
+        subsets['K>=2']=[i for i in ids if classes[i]>=2]
     common = [i for i in ids if all(g[i]['metrics']['C']>=2 for g in groups)]
     subsets['common_C>=2']=common
+    if classes:  # added after the v1 subsets so their bootstrap draws stay identical
+        # Fixed strata (cut points declared before any verl run; 7 = test-set median K).
+        subsets['K=1']=[i for i in ids if classes[i]==1]
+        subsets['K=2-7']=[i for i in ids if 2<=classes[i]<=7]
+        subsets['K>=8']=[i for i in ids if classes[i]>=8]
     rng = np.random.default_rng(2026)
     output = {'files':args.files,'reference':args.files[0],
               'note':'CIs resample problems within ONE seed, not independent training runs',
               'common_fraction':len(common)/len(ids),'subsets':{}}
     for label, selected in subsets.items():
         if not selected: continue
-        keys = ['kappa'] if label=='common_C>=2' else ['q','D2','D16','D32','pass16','length','invalid']
+        keys = ['kappa'] if label=='common_C>=2' else ['q','D2','D16','D32','pass16','pass32','unique',
+                'cover16','cover32','found_frac','length','invalid','truncated']
         draws = rng.integers(0,len(selected),(BOOTSTRAPS,len(selected)))
         result = {'n':len(selected),'methods':[]}
         for method,g in enumerate(groups):

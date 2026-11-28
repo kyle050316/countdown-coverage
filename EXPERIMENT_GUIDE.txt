@@ -1,3 +1,5 @@
+注意：本文件描述 v1（Qwen 0.5B 单卡自写循环）。当前主线是 verl v0.6.1 + Qwen2.5-3B，见 EXPERIMENT_PLAN_V2.md。
+
 Learning to Cover Multiple Correct Solutions — 可执行实验包
 核查日期：2026-11-07（America/New_York）
 

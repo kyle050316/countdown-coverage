@@ -2,9 +2,30 @@
 
 “Learning to Cover Multiple Correct Solutions”的小规模复现实验：比较正确性奖励与正确解覆盖率优势。
 
-**状态：已有 CPU 验证；尚未完成真实 Qwen 0.5B 云端训练。** 主训练路径是可读的单卡循环；`trl_bridge.py` 仅为接入示例。
+## 主线 v2：verl v0.6.1 官方 LoRA GRPO（Qwen2.5-3B-Instruct）
 
-## 内容
+**状态：代码和 CPU 测试完成，尚未在 GPU 上运行。** 完整方案、公式、配置偏离清单和判定标准见 [EXPERIMENT_PLAN_V2.md](EXPERIMENT_PLAN_V2.md)。
+
+- 训练直接调用 verl 官方脚本 `examples/grpo_trainer/run_qwen2_5-3b_gsm8k_grpo_lora.sh`（不修改），只在末尾追加数据、reward 函数和 verl 文档中的 Dr.GRPO 三个开关。
+- 四种 reward 共用一套配置：`binary`（正确性）、`coverage`（本方法）、`passk2`（类无关的 pass@2 对照）、`invfreq`（逆频率多样性启发式）。
+- `verl_ext/`：
+  - `countdown_reward.py`：组内 reward，供 `reward_manager=batch` 使用；
+  - `task.py`：TinyZero 提示词和判分；
+  - `make_parquet.py`：把数据转成 verl 格式；
+  - `eval_vllm.py`：test 集上 64 个样本的覆盖率评估；
+  - `rollout_stats.py`：训练过程诊断。
+- `scripts/`：`setup_verl.sh`（固定 verl 和模型版本）、`train_verl.sh <method> <seed>`、`eval_verl.sh <run>`。
+- 测试：`python -m unittest -v test_verl_ext`（CPU，包含 Dr.GRPO 下的穷举无偏性检验）。
+
+```bash
+bash scripts/setup_verl.sh --models
+bash scripts/train_verl.sh coverage 0
+bash scripts/eval_verl.sh qwen25_3b_coverage_s0
+```
+
+以下是 v1 的 0.5B 单卡流程，保留作对照，不再是主线。
+
+## 内容（v1）
 
 - `core.py`：安全表达式验证、解类规范化、修正优势、覆盖率指标。
 - `train.py`：Qwen2.5-0.5B-Instruct + LoRA，支持 warm/train/eval。

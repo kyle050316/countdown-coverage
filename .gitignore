@@ -23,3 +23,9 @@ probe*.jsonl*
 *.pth
 *.bin
 wandb/
+# verl v2 products and caches
+runs_verl/
+eval_verl/
+data_verl/
+models/
+third_party/
