@@ -16,6 +16,8 @@
 # Several VMs can share the work: give each its own METHODS (adaptive must run where binary ran,
 # after it, because its q_min comes from that binary run). LR (e.g. 6e-6) sets the actor learning
 # rate for the formal runs; their run names, stage markers, q_min and comparison get the tag _lr<LR>.
+# Give each VM its own DRIVE_STORE (e.g. MyDrive/countdown_coverage/vm1, .../vm2): shared files such as
+# decisions.json and logs/ledger.jsonl would otherwise overwrite each other in one mirror folder.
 # Knobs: STORE  SEED [0]  METHODS  LR  BUDGET_HOURS [36]  TRAIN_HOURS [28]  REQUIRE_WANDB [1]
 #        WANDB_WAIT_MIN [120]  VAL_EVERY [25]  MAX_STEPS [400]
 set -Eeuo pipefail
