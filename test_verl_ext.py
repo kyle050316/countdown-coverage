@@ -17,9 +17,9 @@ from verl_ext.task import build_messages, extract_answer, judge
 NUMS, TARGET = [1, 2, 3, 4], 24
 
 
-def call(fn, texts, ids, **kw):
+def call(fn, texts, ids, split='train', **kw):
     """Mimic verl v0.6.1 BatchRewardManager.verify: interleaved groups, shared extra_info dicts."""
-    infos = {i: {'id': i, 'split': 'train', 'index': 0} for i in ids}
+    infos = {i: {'id': i, 'split': split, 'index': 0} for i in ids}
     extra = [infos[i] for i in ids]
     for e in extra:
         e['rollout_reward_scores'] = {}
@@ -245,6 +245,65 @@ class UnbiasedUnderDrGRPO(unittest.TestCase):
         target = [(B - 1) / B * x for x in self.gradient(F)]
         actual = self.estimate(invfreq_reward, B, format_score=.1)
         self.assertGreater(max(abs(a - t) for a, t in zip(actual, target)), 1e-3)
+
+
+class MonitoringTests(unittest.TestCase):
+    def setUp(self):
+        cr.reset_adaptive()
+        cr._TRAIN_CALLS.clear(); cr._TRAIN_CALLS['n'] = 0
+
+    def test_dev_validation_reports_accuracy_and_diversity(self):
+        texts = [A, B_, C, WRONG] * 4  # 16 samples of one dev problem: classes a (8), b (4)
+        for fn in (coverage_reward, adaptive_reward):
+            out = call(fn, texts, ['dev'] * 16, split='val', qmin=.5)
+            self.assertEqual([r['score'] for r in out], [1., 1., 1., 0.] * 4)  # plain accuracy
+            m = metrics([judge(t, NUMS, TARGET)[2] for t in texts])
+            for key in ('D2', 'D4', 'D8', 'D16'):
+                self.assertAlmostEqual(out[0][f'div_{key}'], m[key])
+            self.assertEqual(out[5]['div_unique'], 2.)
+        self.assertEqual(cr._ADAPTIVE['updates'], 0)  # validation never moves lambda
+        self.assertEqual(cr._TRAIN_CALLS['n'], 0)
+
+    def test_training_stats_join_verls_wandb_row(self):
+        import sys
+        import types
+        calls = []
+        fake = types.SimpleNamespace(run=types.SimpleNamespace(step=0),
+                                     log=lambda data, step, commit: calls.append((data, step, commit)))
+        sys.modules['wandb'] = fake
+        try:
+            call(adaptive_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5, qmin=.5)
+            call(adaptive_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5, qmin=.5)
+            call(adaptive_reward, [A, WRONG, NOTAG] * 16, ['d'] * 48, split='val', qmin=.5)
+            fake.run.step = 10  # W&B already past our step (e.g. a resumed attempt): do not log
+            call(adaptive_reward, [A, B_, C, WRONG, NOTAG], ['p'] * 5, qmin=.5)
+        finally:
+            del sys.modules['wandb']
+        self.assertEqual([(s, c) for _, s, c in calls], [(1, False), (2, False)])
+        self.assertAlmostEqual(calls[0][0]['train_div/q'], .6)
+        self.assertAlmostEqual(calls[0][0]['train_div/lambda'], 1.)
+        self.assertAlmostEqual(calls[1][0]['train_div/lambda'], .99)
+
+    def test_resume_restores_step_and_lambda(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            log = os.path.join(tmp, 'reward_log.jsonl')
+            os.environ['COVERAGE_REWARD_LOG'] = log
+            try:
+                for _ in range(3):
+                    call(adaptive_reward, [WRONG] * 5, ['p'] * 5, qmin=.5)  # lambda rises each step
+                lam3 = cr._ADAPTIVE['lambda']
+                call(adaptive_reward, [WRONG] * 5, ['p'] * 5, qmin=.5)
+                cr.reset_adaptive(); cr._TRAIN_CALLS.clear(); cr._TRAIN_CALLS['n'] = 0
+                os.environ['COVERAGE_RESUME_STEP'] = '3'
+                out = call(adaptive_reward, [A] * 5, ['p'] * 5, qmin=.5)
+                self.assertEqual(out[0]['lambda'], lam3)  # step 4 uses lambda as after step 3
+                self.assertEqual(cr._TRAIN_CALLS['n'], 4)
+            finally:
+                os.environ.pop('COVERAGE_REWARD_LOG', None)
+                os.environ.pop('COVERAGE_RESUME_STEP', None)
+                cr._TRAIN_CALLS.clear(); cr._TRAIN_CALLS['n'] = 0
 
 
 class RolloutStatsTests(unittest.TestCase):

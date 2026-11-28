@@ -91,7 +91,9 @@ reward 默认为纯 0/1。设 `FORMAT_SCORE=0.1` 可以改回 TinyZero 的 0 / 0
 | `actor.entropy_coeff` | 0 | 仅 entropy 组设为 0.001 | 熵奖励基线 |
 | `data.shuffle` / `data.seed` | False / 无 | True / 0, 1, 2 | 重复实验需要不同的数据顺序；同一 seed 下各方法的顺序相同 |
 | `trainer.total_training_steps` | 无（total_epochs=15，约 1920 步） | **400**（单卡预实验见 5.1） | 预算：约 3.1 个 epoch，每个 run 生成 3.2 万个回答 |
-| `trainer.save_freq` | 20 | 100，只保留最新一个 checkpoint | 磁盘（每个 FSDP checkpoint 都含完整底模） |
+| `trainer.save_freq` | 20 | 50，只保留最新一个 checkpoint | 断点续训；磁盘（每个 FSDP checkpoint 都含完整底模） |
+| `trainer.val_before_train` / `test_freq` / `val_files` | False / 5 / gsm8k | True / 25 / 开发集 64 题 | 训练过程监控 |
+| `rollout.val_kwargs` | greedy，n=1 | 温度 1，n=16 | 验证时同时得到准确率和多样性 |
 | `trainer.rollout_data_dir` / `validation_data_dir` | 无 | run 目录 | 训练诊断 |
 | `n_gpus_per_node` / `rollout.tensor_model_parallel_size` / micro batch | 2 / 2 / 40 | 按硬件设置 | 只影响硬件利用，不改变更新 |
 | Qwen3-4B：`+data.apply_chat_template_kwargs.enable_thinking=False` | 无 | 仅在 Qwen3 时设置 | TinyZero 提示词自带 `<think>` |
@@ -236,6 +238,31 @@ bash scripts/eval_verl.sh initial
 
 只有一个 seed 时，结果只能算初步：`analyze.py` 的 CI 只反映题目抽样的随机性，而第 6 节的判定标准要求至少 2 个 seed。
 
+### 5.2 在 Colab 上运行：断点续训与 W&B 监控
+
+Colab 没有 docker，VM 会话也有时长上限，因此用 `scripts/colab_pipeline.sh` 一键运行 5.1 的流程：
+
+- **存储。** 所有需要在 VM 回收后保留的内容都放在 Google Drive 的 `STORE=/content/drive/MyDrive/countdown_coverage` 下：run 目录（含 verl checkpoint）、reward 日志、rollouts、评估结果、`decisions.json`（声明的步数和 q_min）和 `logs/ledger.jsonl`（各阶段耗时，跨会话累计）。
+- **断点。** verl 每 50 步保存一次完整 checkpoint，包括模型、优化器、调度器、随机数状态和数据加载进度。VM 回收后，新开会话、挂载 Drive，然后执行**同一条命令**：已完成的阶段会跳过；中断的 run 用 verl 的 `resume_mode=auto` 从最近的 checkpoint 继续，reward 模块同时恢复步数计数和 adaptive 的 λ/EMA。如果在第一个 checkpoint 之前就中断，该 run 从头重跑。
+- **每个新会话都要由人完成的两步：**
+  1. `colab drivemount -s <会话名>`；
+  2. 在 VM 上执行 `wandb login`。
+
+  流水线会先跑探测和 20 步试跑；正式训练前如果 W&B 还没登录，会最多等待 120 分钟。
+- **预算。** 默认 `BUDGET_HOURS=36`。开始每个正式 run 之前，会用"已用时间 + 预计用时"检查是否超预算，超出就停止，不会开始新的 run。
+
+**W&B 中的指标**（project `countdown_coverage`；每个 run 的每次尝试是一个 W&B run，按 run 名称分组）：
+
+- 开发集（每 25 步一次，训练开始前也做一次；64 题 × 16 个样本，温度 1）：
+  - `val-core/countdown_coverage/acc/mean@16`：准确率；
+  - `.../acc/best@16/mean`：pass@16；
+  - `val-aux/countdown_coverage/div_D4|div_D8|div_D16|div_unique/mean@16`：期望的不同正确解类数。
+- 每步训练 batch：
+  - `train_div/q`、`train_div/unique_per_group`、`train_div/collision`、`train_div/singleton_frac`；
+  - adaptive 组另有 `train_div/lambda` 和 `train_div/q_ema`。
+- verl 自带的指标：`critic/score/mean`（平均 reward）、`actor/entropy`、`response_length/mean`、`timing_s/step`。
+- test 集评估的汇总（256 题 × 64 个样本）记为 `<run>-test` 这个 W&B run 的 summary。
+
 ## 6. 假设与判定标准（事先声明）
 
 - **H1（coverage）**：相对 binary，D₁₆ 和 D₃₂ 都提高，q 下降不超过 0.01。要求各 seed 均值差大于 0，并且至少 2 个 seed 的配对 CI 下界大于 0；q 差值的 CI 下界需大于 −0.01。准确率条件不满足时，如实报告 Pareto 取舍，不宣称成功。
@@ -259,7 +286,7 @@ test 集只在终点使用一次，不得用来选温度、步数、α、λ 参�
 
 ## 8. 已完成的验证（CPU，未运行 GPU）
 
-- `python -m unittest test_verl_ext`：20 项全部通过（包括 adaptive 在原始更新和中心化下的穷举无偏性检验）。覆盖以下内容：
+- `python -m unittest test_verl_ext`：23 项全部通过（包括 adaptive 在原始更新和中心化下的穷举无偏性检验、开发集监控、W&B 记录和断点恢复）。覆盖以下内容：
   - 0/1 与三档 reward；各方法 reward 的取值；
   - coverage 与 poster 修正优势成正比；
   - adaptive 的 λ+1 / λ / 0 打分、λ 的升降和上限、验证 batch 不更新 λ、与 round2 公式一致、q_min 校准；
@@ -271,6 +298,7 @@ test 集只在终点使用一次，不得用来选温度、步数、α、λ 参�
   - `load_reward_manager` 加上 `BatchRewardManager` 能调用全部 reward；
   - adaptive 的 λ 在训练 batch 之后更新；验证用的 reward manager 共享同一个模块，不会改动 λ；
   - reward 写在每条回答的最后一个 token 上；
+  - 开发集每题 16 个样本时，verl 的 `process_validation_metrics` 能正确汇总 `acc` 和 `div_*`，验证不改动 λ；
   - `compute_grpo_outcome_advantage` 在两种设置下分别等于 (reward − 均值)/(标准差 + 1e-6) 和 reward − 均值。
 - 训练脚本空跑检查：entropy 组最终 `entropy_coeff=0.001`；adaptive 组带上 qmin，不给 QMIN 时会拒绝启动。
 - **尚未验证**：GPU 训练、vLLM 能否加载 verl 保存的 LoRA（`eval_vllm.py` 会检查键名和 lora_alpha），以及吞吐和显存。

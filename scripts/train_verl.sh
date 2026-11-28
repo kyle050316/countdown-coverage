@@ -18,7 +18,9 @@
 #                        KL loss 0.001 (low_var_kl). drgrpo: verl's documented Dr. GRPO switches
 #                        (no std, seq-mean-token-sum-norm, no KL), under which coverage is unbiased.
 #   MODEL        [qwen25_3b] or qwen3_4b
-#   TOTAL_STEPS  [400]   SAVE_FREQ [100] (-1: no checkpoint, e.g. for the 20-step profile)
+#   TOTAL_STEPS  [400]   SAVE_FREQ [50] (-1: no checkpoint, e.g. for the 20-step profile)
+#   RESUME       [0]     1: continue an existing run from its latest checkpoint (exact verl resume)
+#   RUN_ROOT     [repo/runs_verl]  put it on persistent storage (Google Drive on Colab)
 #   NGPUS [2]  TP [2]    hardware only; the official script assumes 2 GPUs with TP=2
 #   MICRO        [official: 40] per-GPU micro batch; lower on OOM (same update, more accumulation)
 #   ROLLOUT_N    [official: 5]  group size B (>= 3 for coverage/passk2)
@@ -26,6 +28,9 @@
 #   QMIN         []      accuracy target for adaptive (required for adaptive)
 #   FORMAT_SCORE [0]     0.1 gives TinyZero's 0 / 0.1 / 1.0 tiers instead of plain 0/1
 #   RUN_SUFFIX   []      appended to the run name, e.g. _profile
+#   VAL_EVERY [25]  VAL_N [16]   dev-set monitoring: every VAL_EVERY steps (and before step 1)
+#                        sample VAL_N responses at temperature 1 for each of 64 dev problems
+#   WANDB_PROJECT [countdown_coverage]  WANDB_ENTITY []  WANDB_MODE [online if logged in, else offline]
 set -Eeuo pipefail
 METHOD=${1:?usage: train_verl.sh <binary|entropy|coverage|adaptive|passk2|invfreq> <seed> [hydra overrides]}
 SEED=${2:?usage: train_verl.sh <method> <seed>}
@@ -50,7 +55,7 @@ case "$ALGO" in grpo|drgrpo) ;; *) echo "ALGO must be grpo or drgrpo"; exit 2 ;;
 MODEL=${MODEL:-qwen25_3b}
 MODEL_DIR=${MODEL_DIR:-$REPO/models/$MODEL}
 TOTAL_STEPS=${TOTAL_STEPS:-400}
-SAVE_FREQ=${SAVE_FREQ:-100}
+SAVE_FREQ=${SAVE_FREQ:-50}
 NGPUS=${NGPUS:-2}
 TP=${TP:-2}
 ALPHA=${ALPHA:-1}
@@ -62,18 +67,32 @@ RUN_ROOT=${RUN_ROOT:-$REPO/runs_verl}
     || { echo "verl v0.6.1 not found in $VERL_DIR; run scripts/setup_verl.sh"; exit 1; }
 [ -z "$(git -C "$VERL_DIR" status --porcelain)" ] || { echo "verl checkout has local modifications"; exit 1; }
 [ -d "$MODEL_DIR" ] || { echo "missing $MODEL_DIR; run scripts/setup_verl.sh --models"; exit 1; }
-[ -f "$REPO/data_verl/train.parquet" ] || { echo "missing data_verl/; run scripts/setup_verl.sh"; exit 1; }
+[ -f "$REPO/data_verl/train.parquet" ] && [ -f "$REPO/data_verl/dev.parquet" ] \
+    || { echo "missing data_verl/{train,dev}.parquet; run scripts/setup_verl.sh"; exit 1; }
 
 NAME=${MODEL}_${ALGO}_${METHOD}
 [ "$ALPHA" = 1 ] || NAME=${NAME}_a${ALPHA}
 NAME=${NAME}_s${SEED}${RUN_SUFFIX:-}
 RUN_DIR=$RUN_ROOT/$NAME
-[ ! -e "$RUN_DIR" ] || { echo "$RUN_DIR exists; start a new run (e.g. RUN_SUFFIX=_r2)"; exit 2; }
+RESUME_STEP=
+if [ -e "$RUN_DIR" ]; then
+    [ "${RESUME:-0}" = 1 ] || { echo "$RUN_DIR exists; RESUME=1 continues it, or start a new run (RUN_SUFFIX=_r2)"; exit 2; }
+    if [ -f "$RUN_DIR/final_adapter/adapter_model.safetensors" ]; then
+        echo "$NAME already finished"; exit 0
+    fi
+    if [ -f "$RUN_DIR/checkpoints/latest_checkpointed_iteration.txt" ]; then
+        RESUME_STEP=$(tr -dc '0-9' < "$RUN_DIR/checkpoints/latest_checkpointed_iteration.txt")
+    fi
+    if [ -z "$RESUME_STEP" ]; then  # interrupted before the first checkpoint: start over
+        mv "$RUN_DIR" "$RUN_DIR.failed_$(date -u +%Y%m%dT%H%M%SZ)"
+        echo "no checkpoint in $RUN_DIR; moved it aside and starting $NAME from step 0"
+    fi
+fi
 
 OVERRIDES=(
     # experiment definition: data and model
     data.train_files=$REPO/data_verl/train.parquet
-    data.val_files=$REPO/data_verl/val.parquet
+    data.val_files=$REPO/data_verl/dev.parquet
     actor_rollout_ref.model.path=$MODEL_DIR
     # the algorithmic change: the reward, computed by verl's whole-batch reward manager
     reward_model.reward_manager=batch
@@ -87,8 +106,16 @@ OVERRIDES=(
     trainer.total_training_steps=$TOTAL_STEPS
     trainer.save_freq=$SAVE_FREQ
     trainer.max_actor_ckpt_to_keep=1
-    trainer.project_name=countdown_coverage
+    trainer.project_name=${WANDB_PROJECT:-countdown_coverage}
     trainer.experiment_name=$NAME
+    # dev-set monitoring of accuracy and diversity (sampled like training, not greedy)
+    trainer.val_before_train=True
+    trainer.test_freq=${VAL_EVERY:-25}
+    actor_rollout_ref.rollout.val_kwargs.n=${VAL_N:-16}
+    actor_rollout_ref.rollout.val_kwargs.do_sample=True
+    actor_rollout_ref.rollout.val_kwargs.temperature=1.0
+    actor_rollout_ref.rollout.val_kwargs.top_p=1.0
+    actor_rollout_ref.rollout.val_kwargs.top_k=-1
     trainer.default_local_dir=$RUN_DIR/checkpoints
     trainer.rollout_data_dir=$RUN_DIR/rollouts
     trainer.validation_data_dir=$RUN_DIR/validation
@@ -121,7 +148,30 @@ if command -v flock >/dev/null; then  # one formal run per machine at a time
     exec 9>"${GPU_LOCK:-/tmp/countdown-coverage-gpu.lock}"
     flock -n 9 || { echo "another experiment holds the GPU lock"; exit 73; }
 fi
-mkdir -p "$RUN_DIR"
+# Settings that define the experiment; hardware-only knobs may change between attempts.
+CONFIG=$(printf '%s\n' "ALGO=$ALGO" "${OVERRIDES[@]}" "$@" \
+    | grep -v -E 'micro_batch_size_per_gpu|gpu_memory_utilization|n_gpus_per_node|tensor_model_parallel_size' || true)
+if [ -n "$RESUME_STEP" ]; then
+    # verl's default resume_mode=auto continues from the latest checkpoint in default_local_dir
+    # (model, optimizer, scheduler, RNG and dataloader state). Refuse if the setup changed.
+    [ "$CONFIG" = "$(cat "$RUN_DIR/config.txt")" ] || { echo "config differs from $RUN_DIR/config.txt; not resuming"; exit 2; }
+    attempt=$(find "$RUN_DIR" -maxdepth 1 -name 'train.attempt*.log' | wc -l | tr -d ' ')
+    [ ! -f "$RUN_DIR/train.log" ] || mv "$RUN_DIR/train.log" "$RUN_DIR/train.attempt$((attempt + 1)).log"
+    # Keep only reward-log records up to the checkpoint; later steps are recomputed.
+    python3 - "$RUN_DIR/reward_log.jsonl" "$RESUME_STEP" <<'EOF'
+import json, sys, time
+path, step = sys.argv[1], int(sys.argv[2])
+lines = [l for l in open(path) if l.strip()]
+keep = [l for l in lines if json.loads(l).get('kind') != 'train' or json.loads(l)['step'] <= step]
+open(path + f'.before_resume_{step}_{int(time.time())}', 'w').writelines(lines)
+open(path, 'w').writelines(keep)
+EOF
+    export COVERAGE_RESUME_STEP=$RESUME_STEP
+    echo "resuming $NAME from step $RESUME_STEP (attempt $((attempt + 2)))" | tee -a "$RUN_DIR/launch.txt"
+else
+    mkdir -p "$RUN_DIR"
+    printf '%s\n' "$CONFIG" > "$RUN_DIR/config.txt"
+fi
 {
     echo "date=$(date -u +%FT%TZ)"
     echo "repo_commit=$(git -C "$REPO" rev-parse HEAD)"
@@ -131,9 +181,19 @@ mkdir -p "$RUN_DIR"
     echo "official_script=$OFFICIAL"
     echo "--- overrides appended after the official arguments ---"
     printf '%s\n' "${OVERRIDES[@]}" "$@"
-} > "$RUN_DIR/launch.txt"
+} >> "$RUN_DIR/launch.txt"
 
-export WANDB_MODE=${WANDB_MODE:-offline} WANDB_DIR=$RUN_DIR
+if [ -z "${WANDB_MODE:-}" ]; then  # online when this machine is logged in to W&B
+    if [ -n "${WANDB_API_KEY:-}" ] || grep -qs "api.wandb.ai" "$HOME/.netrc"; then  # `wandb login` writes ~/.netrc
+        WANDB_MODE=online
+    else
+        WANDB_MODE=offline
+        echo "W&B: not logged in; logging offline to $RUN_DIR/wandb (upload later with: wandb sync <dir>)"
+    fi
+fi
+echo "wandb_mode=$WANDB_MODE project=${WANDB_PROJECT:-countdown_coverage}" >> "$RUN_DIR/launch.txt"
+# Every attempt of a run (fresh or resumed) is its own W&B run in the group named after the run.
+export WANDB_MODE WANDB_DIR=$RUN_DIR WANDB_RUN_GROUP=$NAME
 export COVERAGE_REWARD_LOG=$RUN_DIR/reward_log.jsonl
 cd "$VERL_DIR"
 bash "$OFFICIAL" "${OVERRIDES[@]}" "$@" 2>&1 | tee "$RUN_DIR/train.log"

@@ -60,6 +60,8 @@ def main():
     ap.add_argument('--gpu-mem', type=float, default=0.85)
     ap.add_argument('--keep-text', action='store_true', help='Store response texts (large files)')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--wandb-project', help='Also log the summary to W&B (only when logged in)')
+    ap.add_argument('--wandb-group', help='W&B group, normally the training run name')
     args = ap.parse_args()
     out = Path(args.out)
     assert not out.exists(), 'Use a new output path to prevent mixing evaluations.'
@@ -115,6 +117,28 @@ def main():
                  model_path=str(args.model_path), adapter=args.adapter, generation_seconds=seconds)
     print('EVAL', json.dumps(means), flush=True)
     Path(str(out) + '.summary.json').write_text(json.dumps(means, indent=2))
+    if args.wandb_project:
+        log_wandb(args, out, means)
+
+
+def log_wandb(args, out, means):
+    import os
+    try:
+        import wandb
+    except ImportError:
+        print('wandb not installed; summary not logged')
+        return
+    mode = os.environ.get('WANDB_MODE') or ('online' if os.environ.get('WANDB_API_KEY') or _netrc_has_wandb() else 'offline')
+    run = wandb.init(project=args.wandb_project, group=args.wandb_group, name=f'{args.wandb_group}-{args.split}',
+                     job_type='eval', mode=mode, dir=str(out.parent), config={k: means[k] for k in
+                     ('problems', 'samples', 'seed', 'model', 'adapter')})
+    run.summary.update({f'{args.split}/{k}': v for k, v in means.items() if isinstance(v, (int, float))})
+    run.finish()
+
+
+def _netrc_has_wandb():
+    path = Path.home() / '.netrc'
+    return path.exists() and 'api.wandb.ai' in path.read_text()
 
 
 if __name__ == '__main__':

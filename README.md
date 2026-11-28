@@ -18,7 +18,7 @@
   - `eval_vllm.py`：test 集上 64 个样本的覆盖率评估；
   - `rollout_stats.py`：训练过程诊断；
   - `calibrate_qmin.py`：根据 binary run 计算 adaptive 的准确率目标。
-- `scripts/`：`setup_verl.sh`（固定 verl 和模型版本）、`train_verl.sh <method> <seed>`、`eval_verl.sh <run>`。
+- `scripts/`：`setup_verl.sh`（固定 verl 和模型版本）、`train_verl.sh <method> <seed>`、`eval_verl.sh <run>`；Colab 上用 `setup_colab.sh` 安装、用 `colab_pipeline.sh` 一键运行（Drive 上断点续训，W&B 监控，见方案 5.2）。
 - 测试：`python -m unittest -v test_verl_ext`（CPU，包含 Dr.GRPO 下的穷举无偏性检验）。
 
 ```bash

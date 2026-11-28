@@ -38,6 +38,15 @@ TRAINING batch (groups of size > 1) lambda is updated from the batch accuracy q 
 used in round2/rewards.py: ema = decay*ema + (1-decay)*q;
 lambda = clip(lambda + rate*(qmin - ema)/max(qmin, 0.05), 0, cap). Validation batches
 (val_kwargs.n = 1) return plain accuracy and never update lambda.
+
+Monitoring. A batch is a VALIDATION batch when every extra_info has split == 'val' (the dev
+parquet) or groups have size 1. Validation returns plain accuracy for every method, never
+updates lambda, and attaches per-problem diversity of its val_kwargs.n samples (div_D2,
+div_D4, div_D8, div_D16: unbiased expected distinct correct classes; div_unique). verl
+averages these per problem and logs val-aux/<source>/div_*/mean@n, next to
+val-core/<source>/acc/mean@n (accuracy) and acc/best@k (pass@k). For TRAINING batches the
+same batch statistics (accuracy, collisions, distinct classes, lambda) are added to verl's
+W&B row of that step as train_div/* (commit=False, so verl's own log call commits them).
 """
 import json
 import math
@@ -50,16 +59,43 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:  # verl imports this file by path, not as part of a package
     sys.path.insert(0, str(_ROOT))
 
-from verl_ext.task import judge  # noqa: E402
+from verl_ext.task import core, judge  # noqa: E402
 
 FORMAT_SCORE = 0.
 METHODS = ('binary', 'coverage', 'adaptive', 'passk2', 'invfreq')
 ADAPTIVE_DEFAULTS = {'lambda0': 1., 'lambda_rate': .05, 'lambda_cap': 5., 'ema_decay': .9}
 _ADAPTIVE = {'lambda': None, 'ema': None, 'updates': 0}
+_TRAIN_CALLS = {'n': 0}  # training reward calls == verl global step (runs are never resumed)
+WANDB_KEYS = ('q', 'format', 'collision', 'collision_group_frac', 'unique_per_group', 'singleton_frac',
+              'J_hat', 'lambda', 'lambda_next', 'q_ema')
 
 
 def reset_adaptive(lambda0=ADAPTIVE_DEFAULTS['lambda0']):
     _ADAPTIVE.update({'lambda': float(lambda0), 'ema': None, 'updates': 0})
+
+
+def restore_from_log(path, step):
+    """Resume support: restore the step counter and lambda state as they were after `step`.
+
+    scripts/train_verl.sh sets COVERAGE_RESUME_STEP when verl resumes from the checkpoint
+    of that step; the reward log holds one training record per step.
+    """
+    records = [json.loads(s) for s in Path(path).read_text().splitlines() if s.strip()]
+    train = [r for r in records if r.get('kind') == 'train' and r.get('step') == step]
+    if not train:
+        raise ValueError(f'no training record for step {step} in {path}; cannot resume exactly')
+    last = train[-1]
+    _TRAIN_CALLS['n'] = step
+    if last.get('method') == 'adaptive':
+        _ADAPTIVE.update({'lambda': last['lambda_next'], 'ema': last['q_ema'], 'updates': last['updates']})
+    return last
+
+
+def _maybe_restore():
+    step = os.environ.get('COVERAGE_RESUME_STEP')
+    if step and not _TRAIN_CALLS.get('restored'):
+        restore_from_log(os.environ['COVERAGE_REWARD_LOG'], int(step))
+        _TRAIN_CALLS['restored'] = True
 
 
 def update_lambda(lam, ema, q, qmin, rate=.05, cap=5., decay=.9):
@@ -107,9 +143,12 @@ def _groups(extra_infos):
 def score_batch(method, solution_strs, ground_truths, extra_infos, alpha=1., format_score=FORMAT_SCORE,
                 qmin=None, **adaptive):
     settings = {**ADAPTIVE_DEFAULTS, **adaptive}
+    _maybe_restore()
     judged = [judge(text, gt['numbers'], gt['target']) for text, gt in zip(solution_strs, ground_truths)]
     groups, B = _groups(extra_infos)
-    training = B > 1
+    validation = B == 1 or all(isinstance(e, dict) and e.get('split') == 'val' for e in extra_infos)
+    training = not validation
+    reward_method = method if training else 'binary'  # validation always reports plain accuracy
     lam = None
     if method == 'adaptive':
         if training and qmin is None:
@@ -121,14 +160,19 @@ def score_batch(method, solution_strs, ground_truths, extra_infos, alpha=1., for
     log = {'q': 0., 'fmt': 0., 'collision': 0., 'collision_groups': 0., 'unique': 0., 'singletons': 0.}
     for members in groups:
         signatures = [judged[i][2] for i in members]
-        g = correctness_terms(signatures, method, alpha, lam)
+        g = correctness_terms(signatures, reward_method, alpha, lam)
         counts = Counter(s for s in signatures if s is not None)
+        diversity = {}
+        if validation:  # same per-problem values on every sample; verl averages them per problem
+            m = core.metrics(signatures)
+            diversity = {f'div_D{N}': m[f'D{N}'] for N in core.NS[1:] if f'D{N}' in m}
+            diversity['div_unique'] = float(m['unique'])
         for j, i in enumerate(members):
             fmt, ok, sig, _ = judged[i]
-            collision = (counts[sig] - 1) / (B - 1) if ok and training else 0.
+            collision = (counts[sig] - 1) / (B - 1) if ok and B > 1 else 0.
             out[i] = {'score': format_score * fmt + (1 - format_score) * g[j],
                       'acc': float(ok), 'fmt': fmt, 'collision': collision,
-                      'group_unique': float(len(counts))}
+                      'group_unique': float(len(counts)), **diversity}
             if lam is not None:
                 out[i]['lambda'] = lam
             log['q'] += float(ok); log['fmt'] += fmt; log['collision'] += collision
@@ -143,7 +187,7 @@ def score_batch(method, solution_strs, ground_truths, extra_infos, alpha=1., for
               'collision_group_frac': log['collision_groups'] / len(groups),
               'unique_per_group': log['unique'] / len(groups),
               'singleton_frac': log['singletons'] / responses}
-    record['J_hat'] = record['q'] - record['collision'] / 2 if training else None
+    record['J_hat'] = record['q'] - record['collision'] / 2 if B > 1 else None
     if method == 'coverage':
         record['alpha'] = alpha
     if method == 'adaptive':
@@ -154,6 +198,10 @@ def score_batch(method, solution_strs, ground_truths, extra_infos, alpha=1., for
                 settings['lambda_cap'], settings['ema_decay'])
             _ADAPTIVE['updates'] += 1
             record.update(q_ema=_ADAPTIVE['ema'], lambda_next=_ADAPTIVE['lambda'], updates=_ADAPTIVE['updates'])
+    if training:
+        _TRAIN_CALLS['n'] += 1
+        record['step'] = _TRAIN_CALLS['n']
+        _wandb_log(record)
     _append_log(record)
     return out
 
@@ -164,6 +212,25 @@ def _append_log(record):
     if path:
         with open(path, 'a') as f:
             f.write(json.dumps(record) + '\n')
+
+
+def _wandb_log(record):
+    """Attach training-batch statistics to verl's W&B row for this step, if a run is active.
+
+    verl v0.6.1 computes the reward in the driver process that owns the wandb run and then
+    calls wandb.log(metrics, step=global_steps); logging here with the same step and
+    commit=False merges both into one row. Skips silently when wandb is not installed or no run
+    is active (offline runs still record it and sync later).
+    """
+    try:
+        import wandb
+    except ImportError:
+        return
+    run = getattr(wandb, 'run', None)
+    if run is None or record['step'] < getattr(run, 'step', 0):
+        return
+    data = {f'train_div/{k}': record[k] for k in WANDB_KEYS if record.get(k) is not None}
+    wandb.log(data, step=record['step'], commit=False)
 
 
 def _entry(method):

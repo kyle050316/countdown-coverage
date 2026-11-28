@@ -6,6 +6,8 @@ Columns follow verl's examples/data_preprocess: data_source, prompt (chat messag
 ability, reward_model{style, ground_truth}, extra_info. extra_info.id is the fixed
 problem id that the group-aware reward uses to rebuild verl's response groups.
 The same files serve every model; model-specific chat options are passed to verl.
+dev.parquet holds the first DEV_SIZE validation problems; it is the small development set
+that verl samples during training to monitor accuracy and diversity.
 """
 import argparse
 import hashlib
@@ -15,6 +17,7 @@ from pathlib import Path
 from verl_ext.task import DATA_SOURCE, build_messages
 
 SPLITS = ('train', 'val', 'test')
+DEV_SIZE = 64
 
 
 def to_records(rows, split):
@@ -45,6 +48,9 @@ def main():
         pd.DataFrame(to_records(rows, split)).to_parquet(path, index=False)
         manifest['splits'][split] = {'rows': len(rows),
                                      'source_sha256': hashlib.sha256(src.read_bytes()).hexdigest()}
+        if split == 'val':
+            pd.DataFrame(to_records(rows[:DEV_SIZE], 'val')).to_parquet(out / 'dev.parquet', index=False)
+            manifest['splits']['dev'] = {'rows': DEV_SIZE, 'source': f'first {DEV_SIZE} rows of val.jsonl'}
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=2))
     print(json.dumps(manifest, indent=2))
 
