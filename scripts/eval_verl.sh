@@ -2,7 +2,7 @@
 # Held-out evaluation with fixed sampling settings for every model.
 #
 #   bash scripts/eval_verl.sh initial            # pre-RL model (MODEL=qwen25_3b by default)
-#   bash scripts/eval_verl.sh qwen25_3b_coverage_s0
+#   bash scripts/eval_verl.sh qwen25_3b_grpo_coverage_s0
 #
 # Knobs: SPLIT [test]  SAMPLES [64]  EVAL_SEED [1000]  TP [1]  MODEL (for "initial" only)
 set -Eeuo pipefail

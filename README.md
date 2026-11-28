@@ -6,7 +6,7 @@
 
 **状态：代码和 CPU 测试完成，尚未在 GPU 上运行。** 完整方案、公式、配置偏离清单和判定标准见 [EXPERIMENT_PLAN_V2.md](EXPERIMENT_PLAN_V2.md)。
 
-- 训练直接调用 verl 官方脚本 `examples/grpo_trainer/run_qwen2_5-3b_gsm8k_grpo_lora.sh`（不修改），只在末尾追加数据、reward 函数和 verl 文档中的 Dr.GRPO 三个开关。
+- 训练直接调用 verl 官方脚本 `examples/grpo_trainer/run_qwen2_5-3b_gsm8k_grpo_lora.sh`（不修改），只在末尾追加数据、reward 函数、seed 和预算。主实验沿用官方 GRPO 设置（`ALGO=grpo`，默认）；`ALGO=drgrpo` 会改用 verl 文档中的 Dr.GRPO 三个开关，此时 coverage 的梯度是无偏的。
 - 四种 reward 共用一套配置：`binary`（正确性）、`coverage`（本方法）、`passk2`（类无关的 pass@2 对照）、`invfreq`（逆频率多样性启发式）。
 - `verl_ext/`：
   - `countdown_reward.py`：组内 reward，供 `reward_manager=batch` 使用；
@@ -20,7 +20,7 @@
 ```bash
 bash scripts/setup_verl.sh --models
 bash scripts/train_verl.sh coverage 0
-bash scripts/eval_verl.sh qwen25_3b_coverage_s0
+bash scripts/eval_verl.sh qwen25_3b_grpo_coverage_s0
 ```
 
 以下是 v1 的 0.5B 单卡流程，保留作对照，不再是主线。

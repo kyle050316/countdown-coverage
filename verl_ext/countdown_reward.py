@@ -16,6 +16,11 @@ verl's advantage is A_j = score_j - mean(score in group), so for a group of B re
 
     E[A_j * grad log pi(y_j)] = (B-1)/B * grad( FORMAT_SCORE * P(f=1) + (1-FORMAT_SCORE) * J ).
 
+With verl's default GRPO (advantage divided by the group std) this identity no longer holds:
+the scores below are then reward shaping. Std normalization makes the advantage invariant to
+affine changes of a group's scores, so two methods coincide in every group whose scores take
+only two distinct values with the same split (e.g. coverage and invfreq on an all-correct group).
+
 method    g_j                                   J (the objective g is unbiased for)
 binary    c_j                                   q                    (Dr. GRPO / RLOO)
 coverage  c_j - alpha*(B-1)/(B-2) * l_j         q - alpha/2 * sum_i p_i^2   (= D_2/2 at alpha=1)

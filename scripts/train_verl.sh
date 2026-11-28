@@ -5,6 +5,9 @@
 #   bash scripts/train_verl.sh <binary|coverage|passk2|invfreq> <seed> [extra hydra overrides]
 #
 # Environment knobs [default]:
+#   ALGO         [grpo]  official GRPO as in the script: advantage / group std, token-mean loss,
+#                        KL loss 0.001 (low_var_kl). drgrpo: verl's documented Dr. GRPO switches
+#                        (no std, seq-mean-token-sum-norm, no KL), under which coverage is unbiased.
 #   MODEL        [qwen25_3b] or qwen3_4b
 #   TOTAL_STEPS  [400]   SAVE_FREQ [100] (-1: no checkpoint, e.g. for the 20-step profile)
 #   NGPUS [2]  TP [2]    hardware only; the official script assumes 2 GPUs with TP=2
@@ -23,6 +26,8 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 VERL_DIR=${VERL_DIR:-$REPO/third_party/verl}
 VERL_COMMIT=d62da4950573d7a4b7ef2362337952e7ab59e78d
 OFFICIAL=examples/grpo_trainer/run_qwen2_5-3b_gsm8k_grpo_lora.sh
+ALGO=${ALGO:-grpo}
+case "$ALGO" in grpo|drgrpo) ;; *) echo "ALGO must be grpo or drgrpo"; exit 2 ;; esac
 MODEL=${MODEL:-qwen25_3b}
 MODEL_DIR=${MODEL_DIR:-$REPO/models/$MODEL}
 TOTAL_STEPS=${TOTAL_STEPS:-400}
@@ -40,7 +45,7 @@ RUN_ROOT=${RUN_ROOT:-$REPO/runs_verl}
 [ -d "$MODEL_DIR" ] || { echo "missing $MODEL_DIR; run scripts/setup_verl.sh --models"; exit 1; }
 [ -f "$REPO/data_verl/train.parquet" ] || { echo "missing data_verl/; run scripts/setup_verl.sh"; exit 1; }
 
-NAME=${MODEL}_${METHOD}
+NAME=${MODEL}_${ALGO}_${METHOD}
 [ "$ALPHA" = 1 ] || NAME=${NAME}_a${ALPHA}
 NAME=${NAME}_s${SEED}${RUN_SUFFIX:-}
 RUN_DIR=$RUN_ROOT/$NAME
@@ -55,10 +60,7 @@ OVERRIDES=(
     reward_model.reward_manager=batch
     custom_reward_function.path=$REPO/verl_ext/countdown_reward.py
     custom_reward_function.name=${METHOD}_reward
-    # Dr. GRPO exactly as documented in verl docs/algo/grpo.md (unbiased group-mean advantage)
-    actor_rollout_ref.actor.loss_agg_mode=seq-mean-token-sum-norm
-    actor_rollout_ref.actor.use_kl_loss=False
-    algorithm.norm_adv_by_std_in_grpo=False
+    # ALGO=grpo keeps the official GRPO settings untouched; ALGO=drgrpo is appended below
     # replicate seed: shuffled problem order, identical for every method that uses this seed
     data.shuffle=True
     data.seed=$SEED
@@ -75,6 +77,11 @@ OVERRIDES=(
     trainer.n_gpus_per_node=$NGPUS
     actor_rollout_ref.rollout.tensor_model_parallel_size=$TP
 )
+if [ "$ALGO" = drgrpo ]; then  # Dr. GRPO exactly as documented in verl docs/algo/grpo.md
+    OVERRIDES+=("actor_rollout_ref.actor.loss_agg_mode=seq-mean-token-sum-norm"
+                "actor_rollout_ref.actor.use_kl_loss=False"
+                "algorithm.norm_adv_by_std_in_grpo=False")
+fi
 [ "$ALPHA" = 1 ] || OVERRIDES+=("+custom_reward_function.reward_kwargs.alpha=$ALPHA")
 if [ -n "${MICRO:-}" ]; then
     OVERRIDES+=("actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=$MICRO"
@@ -98,6 +105,7 @@ mkdir -p "$RUN_DIR"
     echo "repo_commit=$(git -C "$REPO" rev-parse HEAD)"
     echo "repo_uncommitted_files=$(git -C "$REPO" status --porcelain | wc -l)"
     echo "verl_commit=$VERL_COMMIT"
+    echo "algo=$ALGO"
     echo "official_script=$OFFICIAL"
     echo "--- overrides appended after the official arguments ---"
     printf '%s\n' "${OVERRIDES[@]}" "$@"
