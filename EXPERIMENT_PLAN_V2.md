@@ -41,7 +41,7 @@ reward 默认为纯 0/1。设 `FORMAT_SCORE=0.1` 可以改回 TinyZero 的 0 / 0
   - q_min 也沿用 round2 的规则：`q_ref = max(初始训练准确率, binary 训练末段准确率)`，`q_min = q_ref − min(0.02, 0.1·q_ref)`，由 `verl_ext/calibrate_qmin.py` 根据 binary run 计算。
 
   与 round2 有两处不同：
-  1. round2 直接把 reward 当作更新权重，不做中心化；这里 reward 会经过 verl 的 GRPO 归一化，这与"四组只换 reward"的原则一致。
+  1. round2 直接把 reward 当作更新权重，不做中心化（即 PDF 的原始更新）；这里 reward 会经过 verl 的 GRPO 归一化，这与"四组只换 reward"的原则一致。只减组均值（`ALGO=drgrpo`）时仍然无偏，目标变为 D_{B−1}（见 2.3）；破坏无偏性的是除以标准差。
   2. round2 从 16 个样本里取 8 个的子集，对"是否唯一"求平均；这里 B=5，直接用组内是否唯一，也就是 poster 上的公式。当子集大小等于 B 时，两者完全相同（有测试）。
 - **invfreq 不是你们的方法。** 它是我之前加的逆频率启发式（正确回答得 1/n_i），与 adaptive 不同，现在降为可选消融。
 
@@ -73,7 +73,9 @@ reward 默认为纯 0/1。设 `FORMAT_SCORE=0.1` 可以改回 TinyZero 的 0 / 0
 - coverage 对应 J = q − (α/2)Σp_i²，α=1 时等于 D₂/2；
 - passk2 对应 J = q − q²/2。
 
-`test_verl_ext.py` 对这三者做了穷举验证（0/1 reward 和三档 reward 两种设置），误差小于 1e-8。adaptive 和 invfreq 在两种设置下都是启发式。
+- adaptive（每轮内 λ 固定）：PDF 的原始更新（不减基线）对 ∇[D_B/B + λq] 无偏；减去组均值后，对 (B−1)/B · ∇[D_{B−1}/(B−1) + λq] 无偏。也就是说，中心化本身不破坏无偏性，只是把目标从 D_B 换成 D_{B−1}（B=5 时为 D₄）。原因是对 k≠j，只有 y_k 的"是否唯一"会依赖 y_j。
+
+`test_verl_ext.py` 对以上各项都做了穷举验证，误差小于 1e-8：binary、coverage、passk2 在 0/1 和三档两种 reward 下都验证了，adaptive 在 0/1 reward 下验证了原始更新和中心化两种情况。传统 GRPO 再除以组内标准差后，这些关系都不成立。invfreq 在任何设置下都是启发式。
 
 ## 3. 配置：官方脚本，外加以下追加参数
 
@@ -257,7 +259,7 @@ test 集只在终点使用一次，不得用来选温度、步数、α、λ 参�
 
 ## 8. 已完成的验证（CPU，未运行 GPU）
 
-- `python -m unittest test_verl_ext`：19 项全部通过。覆盖以下内容：
+- `python -m unittest test_verl_ext`：20 项全部通过（包括 adaptive 在原始更新和中心化下的穷举无偏性检验）。覆盖以下内容：
   - 0/1 与三档 reward；各方法 reward 的取值；
   - coverage 与 poster 修正优势成正比；
   - adaptive 的 λ+1 / λ / 0 打分、λ 的升降和上限、验证 batch 不更新 λ、与 round2 公式一致、q_min 校准；

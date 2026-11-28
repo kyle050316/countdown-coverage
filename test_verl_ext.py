@@ -211,6 +211,27 @@ class UnbiasedUnderDrGRPO(unittest.TestCase):
         for B in (3, 5):
             self.check(passk2_reward, lambda p: sum(p[:3]) - sum(p[:3]) ** 2 / 2, B)
 
+    def test_adaptive_singleton_raw_and_centered(self):
+        # Method note eq. (5): raw weights are unbiased for grad[D_B/B + lam q]; group-mean
+        # centering keeps unbiasedness but for (B-1)/B grad[D_{B-1}/(B-1) + lam q].
+        lam = .7
+        lagrangian = lambda N: (lambda p: sum(1 - (1 - x) ** N for x in p[:3]) / N + lam * sum(p[:3]))
+        for B in (3, 4, 5):
+            raw, centered = [0.] * 5, [0.] * 5
+            for ys in itertools.product(range(5), repeat=B):
+                prob = math.prod(self.p[y] for y in ys)
+                r = correctness_terms([y if y < 3 else None for y in ys], 'adaptive', lam=lam)
+                mean = sum(r) / B
+                for y, value in zip(ys, r):
+                    for k in range(5):
+                        score = (y == k) - self.p[k]
+                        raw[k] += prob * value * score / B
+                        centered[k] += prob * (value - mean) * score / B
+            target_raw = self.gradient(lagrangian(B))
+            target_centered = [(B - 1) / B * x for x in self.gradient(lagrangian(B - 1))]
+            self.assertLess(max(abs(a - t) for a, t in zip(raw, target_raw)), 1e-8)
+            self.assertLess(max(abs(a - t) for a, t in zip(centered, target_centered)), 1e-8)
+
     def test_invfreq_value_identity(self):
         # E[c_j / n_i] = D_B / B: the heuristic's VALUE targets B-sample coverage...
         B = 4

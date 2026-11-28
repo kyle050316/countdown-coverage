@@ -26,8 +26,11 @@ into the score, so verl's group-mean subtraction yields (B-1)/B times the correc
 With Dr. GRPO (norm_adv_by_std_in_grpo=False), A_j = score_j - group mean and
 E[A_j grad log pi(y_j)] = (B-1)/B grad(format_score P(f=1) + (1-format_score) J) with
 J = q (binary), q - alpha/2 sum_i p_i^2 (coverage; = D_2/2 at alpha=1), q - q^2/2 (passk2).
-With verl's default GRPO (advantage / group std) this identity does not hold and the
-scores are reward shaping. adaptive and invfreq are heuristics in both settings.
+adaptive (lambda fixed within a round): the raw update without a baseline (method note,
+eq. 3) is unbiased for grad[D_B/B + lambda q]; after group-mean centering it is unbiased for
+(B-1)/B grad[D_{B-1}/(B-1) + lambda q], because for k != j only the singleton indicator of
+y_k depends on y_j. With verl's default GRPO (advantage / group std) none of these identities
+hold and the scores are reward shaping. invfreq is a heuristic in every setting.
 
 adaptive keeps lambda in module state: verl v0.6.1 loads the reward module once and calls it
 synchronously on the driver (keep reward_model.launch_reward_fn_async=False). After every
