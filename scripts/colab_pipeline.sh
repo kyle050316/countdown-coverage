@@ -7,8 +7,9 @@
 #
 #   bash scripts/colab_pipeline.sh 2>&1 | tee -a /content/drive/MyDrive/countdown_coverage/logs/pipeline.log
 #
-# Order (priority): probe -> 20-step profile -> binary -> coverage -> adaptive -> entropy,
-# each followed by its held-out evaluation; then the initial model's evaluation and analysis.
+# Order (priority): probe -> 20-step profile -> initial model on the test set (the reference,
+# ~20 min) -> binary -> coverage -> adaptive -> entropy, each followed by its held-out evaluation
+# and a refreshed paired comparison (eval_verl/compare_s<seed>.json, reference: binary).
 # Without Drive, set STORE to a VM path (e.g. /content/countdown_store): every finished stage is
 # then packed into SYNC (/content/sync/<stage>.tgz, plus state.tgz) for scripts/colab_sync.sh, and
 # scripts/colab_restore.sh puts the downloaded packs back onto a new VM before rerunning.
@@ -138,6 +139,17 @@ train_with_retry() {  # train_with_retry METHOD [ENV...]: on CUDA OOM, halve MIC
     done
     return 1
 }
+compare_all() {  # paired comparison of every evaluated method (needs at least two)
+    local files=() m f
+    for m in $METHODS; do
+        f=$EVAL_ROOT/${MODEL}_${ALGO}_${m}_s${SEED}_test_n64.jsonl
+        [ -f "$f" ] && files+=("$f")
+    done
+    [ "${#files[@]}" -ge 2 ] || return 0
+    (cd "$REPO" && python3 analyze.py compare --classes data/test_classes.jsonl \
+        --out "$EVAL_ROOT/compare_s${SEED}.json" --files "${files[@]}" > /dev/null) \
+        && echo "comparison: $EVAL_ROOT/compare_s${SEED}.json (${#files[@]} methods)"
+}
 wandb_ready() { [ -n "${WANDB_API_KEY:-}" ] || grep -qs "api.wandb.ai" "$HOME/.netrc"; }
 
 # 1. initial model on the validation set (accuracy and diversity at temperature 1)
@@ -173,7 +185,11 @@ if [ "${REQUIRE_WANDB:-1}" = 1 ] && ! wandb_ready; then
     wandb_ready || { echo "still not logged in to W&B; stopping"; exit 4; }
 fi
 
-# 3. formal runs, each evaluated right after training
+# 3. initial model on the test set: the common reference, cheap, so before the formal runs
+stage eval_initial evaluate initial
+export_stage eval_initial eval_verl/${MODEL}_initial_test_n64.jsonl eval_verl/${MODEL}_initial_test_n64.jsonl.summary.json
+
+# 4. formal runs, each evaluated right after training
 for m in $METHODS; do
     NAME=${MODEL}_${ALGO}_${m}_s${SEED}
     EXTRA=()
@@ -196,22 +212,12 @@ for m in $METHODS; do
     stage "train_$m" train_with_retry "$m" "${EXTRA[@]}"
     export_stage "train_$m" "runs_verl/$NAME"
     stage "eval_$m" evaluate "$NAME"
+    compare_all || echo "comparison failed after $m (continuing)"
     export_stage "eval_$m" "eval_verl/${NAME}_test_n64.jsonl" "eval_verl/${NAME}_test_n64.jsonl.summary.json"
 done
 
-# 4. initial model on the test set, then the paired comparison (reference: binary)
-stage eval_initial evaluate initial
-export_stage eval_initial eval_verl/${MODEL}_initial_test_n64.jsonl eval_verl/${MODEL}_initial_test_n64.jsonl.summary.json
-FILES=()
-for m in $METHODS; do
-    f=$EVAL_ROOT/${MODEL}_${ALGO}_${m}_s${SEED}_test_n64.jsonl
-    [ -f "$f" ] && FILES+=("$f")
-done
-if [ "${#FILES[@]}" -ge 2 ]; then
-    cd "$REPO" && python3 analyze.py compare --classes data/test_classes.jsonl \
-        --out "$EVAL_ROOT/compare_s${SEED}.json" --files "${FILES[@]}" > /dev/null
-    echo "comparison: $EVAL_ROOT/compare_s${SEED}.json"
-fi
+# 5. final comparison
+compare_all || echo "final comparison failed"
 touch "$STORE/logs/final.done"
 export_stage final
 [[ "$STORE" == /content/drive/* ]] || STORE=$STORE DRIVE_STORE=$DRIVE_STORE bash "$REPO/scripts/drive_mirror.sh" once

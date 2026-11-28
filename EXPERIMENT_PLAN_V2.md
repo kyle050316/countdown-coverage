@@ -252,6 +252,7 @@ Colab 没有 docker，VM 会话也有时长上限，因此用 `scripts/colab_pip
 - **没有 Drive 时。** 把 `STORE` 设为 VM 本地路径（如 `/content/countdown_store`），并设 `REQUIRE_WANDB=0`。每完成一个阶段，结果（不含 checkpoint）会打包到 `/content/sync/<阶段>.tgz`；在本机运行 `scripts/colab_sync.sh`，会定时下载这些包并写出 `status.txt`。VM 被回收后，在新会话里先运行 `scripts/colab_restore.sh` 把这些结果传回去，再重新运行流水线。正在进行的那个 run 会从头开始，因为它的 checkpoint 在旧 VM 的磁盘上。W&B 离线日志保存在各个 run 目录的 `wandb/` 下，之后可以用 `wandb sync` 补传。
 - **之后再接 Drive。** STORE 在 VM 本地时，流水线会在后台运行 `scripts/drive_mirror.sh`：每 10 分钟检查一次，一旦 Drive 已挂载（随时可以执行 `colab drivemount -s <会话名>`），就把 STORE 同步到 `MyDrive/countdown_coverage`，其中包括每个 run 最新的**完整** checkpoint（只有在 checkpoint 复制成功后，Drive 上的 `latest_checkpointed_iteration.txt` 才会更新）。新 VM 上挂载 Drive 后重跑流水线，会先自动把镜像恢复到同一本地路径，中断的 run 从 checkpoint 继续。
 - **预算。** 默认 `BUDGET_HOURS=36`。开始每个正式 run 之前，会用"已用时间 + 预计用时"检查是否超预算，超出就停止，不会开始新的 run。
+- **顺序。** 初始模型的 test 评估（256 题 × 64 个样本，约 20 分钟）放在正式训练之前，作为所有方法的共同参照，这样即使会话在最后一个 run 中途结束，参照也已经有了。每个方法评估完后，都会刷新一次配对比较 `eval_verl/compare_s<seed>.json`（参照为 binary）。
 
 **W&B 中的指标**（project `countdown_coverage`；每个 run 的每次尝试是一个 W&B run，按 run 名称分组）：
 
