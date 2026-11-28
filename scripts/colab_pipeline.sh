@@ -13,7 +13,10 @@
 # Without Drive, set STORE to a VM path (e.g. /content/countdown_store): every finished stage is
 # then packed into SYNC (/content/sync/<stage>.tgz, plus state.tgz) for scripts/colab_sync.sh, and
 # scripts/colab_restore.sh puts the downloaded packs back onto a new VM before rerunning.
-# Knobs: STORE  SEED [0]  METHODS  BUDGET_HOURS [36]  TRAIN_HOURS [28]  REQUIRE_WANDB [1]
+# Several VMs can share the work: give each its own METHODS (adaptive must run where binary ran,
+# after it, because its q_min comes from that binary run). LR (e.g. 6e-6) sets the actor learning
+# rate for the formal runs; their run names, stage markers, q_min and comparison get the tag _lr<LR>.
+# Knobs: STORE  SEED [0]  METHODS  LR  BUDGET_HOURS [36]  TRAIN_HOURS [28]  REQUIRE_WANDB [1]
 #        WANDB_WAIT_MIN [120]  VAL_EVERY [25]  MAX_STEPS [400]
 set -Eeuo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,6 +28,8 @@ TRAIN_HOURS=${TRAIN_HOURS:-28}
 MAX_STEPS=${MAX_STEPS:-400}
 MODEL=${MODEL:-qwen25_3b}
 ALGO=${ALGO:-grpo}
+TAG=${LR:+_lr$LR}     # LR is exported to train_verl.sh, which tags run names the same way
+[ -z "${LR:-}" ] || export LR
 cd "$REPO"
 
 SYNC=${SYNC:-/content/sync}
@@ -116,13 +121,13 @@ export_stage() {  # export_stage NAME RELPATH...: pack a finished stage (without
         tar -czf "$SYNC/$name.tgz.part" -C "$STORE" --exclude=checkpoints "${paths[@]}" && mv "$SYNC/$name.tgz.part" "$SYNC/$name.tgz"
     fi
     paths=()
-    for p in logs decisions.json eval_verl/wandb eval_verl/compare_s${SEED}.json; do [ -e "$STORE/$p" ] && paths+=("$p"); done
+    for p in logs decisions.json eval_verl/wandb eval_verl/compare${TAG}_s${SEED}.json; do [ -e "$STORE/$p" ] && paths+=("$p"); done
     tar -czf "$SYNC/state.tgz.part" -C "$STORE" "${paths[@]}" && mv "$SYNC/state.tgz.part" "$SYNC/state.tgz"
 }
 train_with_retry() {  # train_with_retry METHOD [ENV...]: on CUDA OOM, halve MICRO and resume
     local m=$1; shift
     local micro=$MICRO attempt log
-    log=$RUN_ROOT/${MODEL}_${ALGO}_${m}_s${SEED}/train.log
+    log=$RUN_ROOT/${MODEL}_${ALGO}_${m}${TAG}_s${SEED}/train.log
     for attempt in 1 2 3; do
         if env RESUME=1 MICRO="$micro" TOTAL_STEPS="$STEPS" "$@" \
             bash "$REPO/scripts/train_verl.sh" "$m" "$SEED" "${GPU_ARGS[@]}"; then
@@ -142,13 +147,13 @@ train_with_retry() {  # train_with_retry METHOD [ENV...]: on CUDA OOM, halve MIC
 compare_all() {  # paired comparison of every evaluated method (needs at least two)
     local files=() m f
     for m in $METHODS; do
-        f=$EVAL_ROOT/${MODEL}_${ALGO}_${m}_s${SEED}_test_n64.jsonl
+        f=$EVAL_ROOT/${MODEL}_${ALGO}_${m}${TAG}_s${SEED}_test_n64.jsonl
         [ -f "$f" ] && files+=("$f")
     done
     [ "${#files[@]}" -ge 2 ] || return 0
     (cd "$REPO" && python3 analyze.py compare --classes data/test_classes.jsonl \
-        --out "$EVAL_ROOT/compare_s${SEED}.json" --files "${files[@]}" > /dev/null) \
-        && echo "comparison: $EVAL_ROOT/compare_s${SEED}.json (${#files[@]} methods)"
+        --out "$EVAL_ROOT/compare${TAG}_s${SEED}.json" --files "${files[@]}" > /dev/null) \
+        && echo "comparison: $EVAL_ROOT/compare${TAG}_s${SEED}.json (${#files[@]} methods)"
 }
 wandb_ready() { [ -n "${WANDB_API_KEY:-}" ] || grep -qs "api.wandb.ai" "$HOME/.netrc"; }
 
@@ -191,29 +196,29 @@ export_stage eval_initial eval_verl/${MODEL}_initial_test_n64.jsonl eval_verl/${
 
 # 4. formal runs, each evaluated right after training
 for m in $METHODS; do
-    NAME=${MODEL}_${ALGO}_${m}_s${SEED}
+    NAME=${MODEL}_${ALGO}_${m}${TAG}_s${SEED}
     EXTRA=()
     if [ "$m" = adaptive ]; then
-        if [ -z "$(decision qmin)" ]; then
-            B=$RUN_ROOT/${MODEL}_${ALGO}_binary_s${SEED}/reward_log.jsonl
-            [ -f "$STORE/logs/train_binary.done" ] || { echo "adaptive needs the finished binary run for q_min"; exit 6; }
+        if [ -z "$(decision qmin$TAG)" ]; then
+            B=$RUN_ROOT/${MODEL}_${ALGO}_binary${TAG}_s${SEED}/reward_log.jsonl
+            [ -f "$STORE/logs/train_binary$TAG.done" ] || { echo "adaptive needs the finished binary$TAG run for q_min"; exit 6; }
             Q=$(python3 -m verl_ext.calibrate_qmin "$B" | python3 -c 'import json,sys; print(round(json.load(sys.stdin)["q_min"], 4))')
-            decision qmin "$Q" >/dev/null
+            decision "qmin$TAG" "$Q" >/dev/null
         fi
-        EXTRA=(QMIN="$(decision qmin)")
-        echo "declared q_min=$(decision qmin)"
+        EXTRA=(QMIN="$(decision "qmin$TAG")")
+        echo "declared q_min$TAG=$(decision "qmin$TAG")"
     fi
-    if [ ! -f "$STORE/logs/train_$m.done" ]; then
+    if [ ! -f "$STORE/logs/train_$m$TAG.done" ]; then
         DONE_STEP=$(tr -dc '0-9' < "$RUN_ROOT/$NAME/checkpoints/latest_checkpointed_iteration.txt" 2>/dev/null || true)
         NEED=$(python3 -c 'import sys; print((float(sys.argv[1]) - float(sys.argv[2] or 0)) * float(sys.argv[3]) / 3600 + 0.5)' \
             "$STEPS" "${DONE_STEP:-0}" "$T")
         budget_ok "$NEED" || { echo "budget: $(used_hours) h used, $NEED h needed for $NAME; stopping"; exit 0; }
     fi
-    stage "train_$m" train_with_retry "$m" "${EXTRA[@]}"
-    export_stage "train_$m" "runs_verl/$NAME"
-    stage "eval_$m" evaluate "$NAME"
+    stage "train_$m$TAG" train_with_retry "$m" "${EXTRA[@]}"
+    export_stage "train_$m$TAG" "runs_verl/$NAME"
+    stage "eval_$m$TAG" evaluate "$NAME"
     compare_all || echo "comparison failed after $m (continuing)"
-    export_stage "eval_$m" "eval_verl/${NAME}_test_n64.jsonl" "eval_verl/${NAME}_test_n64.jsonl.summary.json"
+    export_stage "eval_$m$TAG" "eval_verl/${NAME}_test_n64.jsonl" "eval_verl/${NAME}_test_n64.jsonl.summary.json"
 done
 
 # 5. final comparison

@@ -27,6 +27,8 @@
 #   ALPHA        [1]     collision weight; only meaningful for coverage
 #   QMIN         []      accuracy target for adaptive (required for adaptive)
 #   FORMAT_SCORE [0]     0.1 gives TinyZero's 0 / 0.1 / 1.0 tiers instead of plain 0/1
+#   LR           [official: 3e-6]  actor learning rate; when set, the run name gets _lr<LR>
+#                        (verl's LoRA docs advise ~10x the full-fine-tuning rate)
 #   RUN_SUFFIX   []      appended to the run name, e.g. _profile
 #   VAL_EVERY [25]  VAL_N [16]   dev-set monitoring: every VAL_EVERY steps (and before step 1)
 #                        sample VAL_N responses at temperature 1 for each of 64 dev problems
@@ -72,6 +74,10 @@ RUN_ROOT=${RUN_ROOT:-$REPO/runs_verl}
 
 NAME=${MODEL}_${ALGO}_${METHOD}
 [ "$ALPHA" = 1 ] || NAME=${NAME}_a${ALPHA}
+if [ -n "${LR:-}" ]; then
+    [[ "$LR" =~ ^[0-9]*\.?[0-9]+(e-?[0-9]+)?$ ]] || { echo "LR must be a number like 6e-6"; exit 2; }
+    NAME=${NAME}_lr${LR}
+fi
 NAME=${NAME}_s${SEED}${RUN_SUFFIX:-}
 RUN_DIR=$RUN_ROOT/$NAME
 RESUME_STEP=
@@ -132,6 +138,7 @@ fi
 [ "${FORMAT_SCORE:-0}" = 0 ] || OVERRIDES+=("+custom_reward_function.reward_kwargs.format_score=$FORMAT_SCORE")
 [ "$METHOD" != adaptive ] || OVERRIDES+=("+custom_reward_function.reward_kwargs.qmin=$QMIN")
 [ "$METHOD" != entropy ] || OVERRIDES+=("actor_rollout_ref.actor.entropy_coeff=${ENTROPY_COEFF:-0.001}")
+[ -z "${LR:-}" ] || OVERRIDES+=("actor_rollout_ref.actor.optim.lr=$LR")
 if [ -n "${MICRO:-}" ]; then
     OVERRIDES+=("actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=$MICRO"
                 "actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=$MICRO"
