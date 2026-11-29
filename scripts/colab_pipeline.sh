@@ -229,5 +229,9 @@ done
 compare_all || echo "final comparison failed"
 touch "$STORE/logs/final.done"
 export_stage final
-[[ "$STORE" == /content/drive/* ]] || STORE=$STORE DRIVE_STORE=$DRIVE_STORE bash "$REPO/scripts/drive_mirror.sh" once
+# A mirror loop that is already running picks up the final state on its next round, into ITS folder
+# (it may have been started with another DRIVE_STORE than this pipeline).
+if [[ "$STORE" != /content/drive/* ]] && ! pgrep -f "drive_mirror.sh loop" >/dev/null; then
+    STORE=$STORE DRIVE_STORE=$DRIVE_STORE bash "$REPO/scripts/drive_mirror.sh" once
+fi
 echo "pipeline finished; used $(used_hours) h"
