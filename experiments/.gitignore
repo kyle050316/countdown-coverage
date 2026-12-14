@@ -1,0 +1,6 @@
+__pycache__/
+paper/figures/
+toy/experiment_results/
+toy/results/
+toy/factorized_results/
+toy/factorized_quick/
