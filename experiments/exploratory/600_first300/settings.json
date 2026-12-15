@@ -1,0 +1,43 @@
+{
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+  "algorithm": "GRPO",
+  "prompt_style": "concise",
+  "last_step": 300,
+  "rewards": {
+    "GRPO": "binary_reward",
+    "Frequency": "coverage_reward"
+  },
+  "frequency_alpha": 1.0,
+  "training_seed": 0,
+  "data": {
+    "split_seed": 62002026,
+    "validation_problems": 64,
+    "manifest_sha256": "f626f6ebb00fbbd621772d30b58abb023fa3272b6470f5a08e2672274febc448",
+    "test_access": "disabled"
+  },
+  "overrides": {
+    "data.seed": 0,
+    "data.shuffle": true,
+    "data.train_batch_size": 16,
+    "data.max_response_length": 1024,
+    "trainer.total_training_steps": 600,
+    "trainer.save_freq": 100,
+    "trainer.val_before_train": true,
+    "trainer.test_freq": 25,
+    "actor_rollout_ref.actor.optim.lr": 6e-06,
+    "actor_rollout_ref.actor.ppo_mini_batch_size": 16,
+    "actor_rollout_ref.actor.ppo_epochs": 1,
+    "actor_rollout_ref.actor.fsdp_config.model_dtype": "bf16",
+    "actor_rollout_ref.rollout.n": 5,
+    "actor_rollout_ref.rollout.seed": 0,
+    "actor_rollout_ref.rollout.temperature": 1.0,
+    "actor_rollout_ref.rollout.top_p": 1.0,
+    "actor_rollout_ref.rollout.top_k": -1,
+    "actor_rollout_ref.rollout.val_kwargs.n": 16,
+    "actor_rollout_ref.rollout.val_kwargs.do_sample": true,
+    "actor_rollout_ref.rollout.val_kwargs.temperature": 1.0,
+    "actor_rollout_ref.rollout.val_kwargs.top_p": 1.0,
+    "actor_rollout_ref.rollout.val_kwargs.top_k": -1
+  }
+}
