@@ -1,0 +1,23 @@
+{
+  "method": "Frequency",
+  "checkpoint": 300,
+  "package_sha256": "e808039d301f496bbc896ac290fe86c778ad329d31be083845d0cb7c32b14569",
+  "sha256": {
+    "actor/extra_state_world_size_1_rank_0.pt": "f7bdb60362aa2e7e6f67fa100d9b28de444e533acbcdbde6c6d76b43e3ca3d5a",
+    "actor/fsdp_config.json": "7315a2057e6b04e0b2e7d6ee8ad070eafd481f3e1029fb9c75c97723b6f98f36",
+    "actor/huggingface/added_tokens.json": "58b54bbe36fc752f79a24a271ef66a0a0830054b4dfad94bde757d851968060b",
+    "actor/huggingface/chat_template.jinja": "cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f",
+    "actor/huggingface/config.json": "bc02bab23a1d044e502a7f7be692b09229495d1dcccffb820c8e470ac259f9da",
+    "actor/huggingface/generation_config.json": "745faa79bd16a78cb4f8a41b4d563d46232abc24929d29bf732cfb9b50a60a01",
+    "actor/huggingface/merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+    "actor/huggingface/special_tokens_map.json": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+    "actor/huggingface/tokenizer.json": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa",
+    "actor/huggingface/tokenizer_config.json": "0a04a9d7d4a62b28482bdfe726c122756de85714fb64166ace92ae75b8f57614",
+    "actor/huggingface/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "actor/lora_adapter/adapter_config.json": "314ad59caba8b24a6f0c7052e2150b07ac8f963023a581320b56cbec46bee708",
+    "actor/lora_adapter/adapter_model.safetensors": "41a66e3987b2fcda970b08e998e2010723c76bfcd2b3fe2e3b9d65d509ca6241",
+    "actor/model_world_size_1_rank_0.pt": "c0d4e4c37e97ba8656dba8ed99c5174f9bd19f9b3f450b31902fc48ab06a2f83",
+    "actor/optim_world_size_1_rank_0.pt": "2fe0f44920f540a8f0a3ce4918f8184003931a63a16c509a92a6d517b158621c",
+    "data.pt": "5822a1851f4ece2b8ad5b3f0cdfa2cc836e526e002ded5d4e41b53925685f002"
+  }
+}
