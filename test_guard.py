@@ -11,7 +11,7 @@ from budget_guard import main, quota_stop_reason
 
 class GuardTests(unittest.TestCase):
     def test_quota_decisions(self):
-        lease = {'source':'codex.get_usage_limits','remaining_percent':86,'checked_at':1000.}
+        lease = {'source':'quota_controller','remaining_percent':86,'checked_at':1000.}
         self.assertIsNone(quota_stop_reason(lease,1000.))
         self.assertIsNone(quota_stop_reason(dict(lease,remaining_percent=48),1000.))
         self.assertEqual(quota_stop_reason(dict(lease,remaining_percent=47.99),1000.),'weekly_remaining_below_48')

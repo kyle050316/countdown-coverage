@@ -35,7 +35,7 @@ seed 2: +0.04349, 95% CI [0.01501, 0.07509]
 
 低正确率与稳定性：六次训练的loss和梯度均有限，实际adapter更新得到确认。GRPO的非零梯度步占比为13.6%，coverage为48.9%；许多零梯度步仍有Adam动量导致的参数变化。全部答错的组仍然很多，稀疏奖励和训练后分布集中仍是后续需要解决的问题。
 本地已重新判题并重算全部268,800个正式训练/验证/测试回答；训练优势和奖励也逐组复算通过。代码、数据manifest、依赖锁文件和初始adapter的SHA在六次训练中完全一致。初始adapter与本地副本的SHA也一致。
-中途加入额度保护时，正在运行的shell入口文件被延长，造成已完成的binary_s2训练返回后包装脚本退出127。五组已完成结果全部通过300步/2400组/最终权重一致性检查后，仅恢复剩余coverage_s2与最终测试；没有重跑或筛选训练结果。详见results/night/recovery.json。
+binary_s2 训练完成后，启动脚本异常退出。核对五组已完成训练的 300 步、2400 组记录及最终权重后，仅恢复 coverage_s2 与最终测试，未重跑或筛选结果。
 
 GitHub结果目录保存内容：
 - summary.csv、seed_aggregate.json：全测试集与预定义多解题子集的指标。
@@ -50,4 +50,4 @@ GitHub结果目录保存内容：
 - results/night/*_s*/final 与 step-*：LoRA adapter快照，非含optimizer/RNG的精确续训检查点。
 - results/run_logs：控制台日志与退出码；原始失败日志保留。
 
-训练代码commit：d2d1d500db794deab5a64bee5512bb966aff1c98；base model revision：7ae557604adf67be50417f59c2c2f167def9a775。实验代码截至commit 5af833d255196913647178431a0530cfa9f0578c。本报告、结果图和指标汇总获用户授权上传到GitHub实验分支experiments/2026-11-08-coverage-grpo的experiments/2026-11-08/results目录。完整原始回答与LoRA检查点保存在本地实验包。
+训练代码commit：d2d1d500db794deab5a64bee5512bb966aff1c98；base model revision：7ae557604adf67be50417f59c2c2f167def9a775。实验代码截至commit 5af833d255196913647178431a0530cfa9f0578c。

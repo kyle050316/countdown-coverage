@@ -1,4 +1,4 @@
-"""Stop this instance on deadline, low Codex quota, or loss of the quota heartbeat."""
+"""Stop the instance at the deadline or when the quota is low or unknown."""
 import argparse
 import datetime
 import json
@@ -10,7 +10,7 @@ import time
 
 
 def quota_stop_reason(lease, now, max_age=180):
-    if not isinstance(lease, dict) or lease.get('source') != 'codex.get_usage_limits':
+    if not isinstance(lease, dict) or lease.get('source') != 'quota_controller':
         return 'quota_unavailable'
     remaining = lease.get('remaining_percent')
     checked = lease.get('checked_at')
